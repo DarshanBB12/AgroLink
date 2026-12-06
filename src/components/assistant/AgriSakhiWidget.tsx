@@ -91,7 +91,133 @@ export const AgriSakhiWidget = () => {
   const [locating, setLocating] = useState(false);
   const [nearbyBusy, setNearbyBusy] = useState(false);
 
+  const FAB_POS_KEY = "agrolink_agrisakhi_fab_pos";
+  const clampFabPos = (x: number, y: number) => ({
+    x: Math.min(Math.max(8, x), Math.max(8, window.innerWidth - 76)),
+    y: Math.min(Math.max(8, y), Math.max(8, window.innerHeight - 92)),
+  });
+  const clampPanelPos = (x: number, y: number, el?: HTMLElement | null) => {
+    const w = el?.offsetWidth || Math.min(410, window.innerWidth - 16);
+    const h = el?.offsetHeight || Math.min(620, window.innerHeight - 32);
+    return {
+      x: Math.min(Math.max(8, x), Math.max(8, window.innerWidth - w - 8)),
+      y: Math.min(Math.max(8, y), Math.max(8, window.innerHeight - h - 8)),
+    };
+  };
+
+  const [fabPos, setFabPos] = useState<{ x: number; y: number } | null>(() => {
+    try {
+      const saved = localStorage.getItem("agrolink_agrisakhi_fab_pos");
+      if (!saved) return null;
+      const parsed = JSON.parse(saved);
+      if (typeof parsed?.x === "number" && typeof parsed?.y === "number") {
+        return {
+          x: Math.min(Math.max(8, parsed.x), Math.max(8, window.innerWidth - 76)),
+          y: Math.min(Math.max(8, parsed.y), Math.max(8, window.innerHeight - 92)),
+        };
+      }
+    } catch {
+      // Ignore malformed stored coordinates
+    }
+    return null;
+  });
+  const [panelPos, setPanelPos] = useState<{ x: number; y: number } | null>(null);
+
   const endRef = useRef<HTMLDivElement>(null);
+  const fabRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
+  const fabDidDragRef = useRef(false);
+
+  useEffect(() => {
+    const handleResize = () => {
+      setFabPos((prev) => (prev ? clampFabPos(prev.x, prev.y) : null));
+      setPanelPos((prev) => (prev ? clampPanelPos(prev.x, prev.y, panelRef.current) : null));
+    };
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, []);
+
+  const handleFabPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    const rect = fabRef.current?.getBoundingClientRect();
+    const originX = rect ? rect.left : (fabPos?.x ?? 10);
+    const originY = rect ? rect.top : (fabPos?.y ?? Math.max(8, window.innerHeight / 2 - 36));
+    const startX = e.clientX;
+    const startY = e.clientY;
+    fabDidDragRef.current = false;
+    let latestPos: { x: number; y: number } | null = null;
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (!fabDidDragRef.current && Math.hypot(dx, dy) > 6) {
+        fabDidDragRef.current = true;
+      }
+      if (fabDidDragRef.current) {
+        latestPos = clampFabPos(originX + dx, originY + dy);
+        setFabPos(latestPos);
+      }
+    };
+
+    const onEnd = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onEnd);
+      window.removeEventListener("pointercancel", onEnd);
+      if (fabDidDragRef.current && latestPos) {
+        try {
+          localStorage.setItem(FAB_POS_KEY, JSON.stringify(latestPos));
+        } catch {
+          // Ignore storage quota errors
+        }
+      }
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onEnd);
+    window.addEventListener("pointercancel", onEnd);
+  };
+
+  const handleOpenAssistant = () => {
+    if (fabDidDragRef.current) {
+      fabDidDragRef.current = false;
+      return;
+    }
+    setOpen(true);
+    setMinimized(false);
+  };
+
+  const handlePanelHeaderPointerDown = (e: React.PointerEvent<HTMLElement>) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    if ((e.target as HTMLElement | null)?.closest("button, select, input, a")) return;
+    const rect = panelRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const originX = rect.left;
+    const originY = rect.top;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let dragged = false;
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (!dragged && Math.hypot(dx, dy) > 4) {
+        dragged = true;
+      }
+      if (dragged) {
+        setPanelPos(clampPanelPos(originX + dx, originY + dy, panelRef.current));
+      }
+    };
+
+    const onEnd = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onEnd);
+      window.removeEventListener("pointercancel", onEnd);
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onEnd);
+    window.addEventListener("pointercancel", onEnd);
+  };
 
   const voice = useVoiceAssistant(lang);
 
@@ -281,20 +407,25 @@ export const AgriSakhiWidget = () => {
 
   return (
     <>
-      {/* Left-Side Floating Circular AI Button */}
+      {/* Movable Floating Circular AI Button */}
       {(!open || minimized) && (
-        <div className="fixed left-2.5 bottom-5 md:bottom-auto md:top-1/2 md:-translate-y-1/2 lg:left-[16.65rem] z-40 flex flex-col items-center gap-1.5">
+        <div
+          ref={fabRef}
+          onPointerDown={handleFabPointerDown}
+          data-testid="agrisakhi-fab-wrapper"
+          style={fabPos ? { left: `${fabPos.x}px`, top: `${fabPos.y}px` } : undefined}
+          className={`fixed z-40 flex flex-col items-center gap-1 touch-none select-none cursor-grab active:cursor-grabbing ${
+            fabPos ? "" : "left-2.5 bottom-5 md:bottom-auto md:top-1/2 md:-translate-y-1/2 lg:left-[16.65rem]"
+          }`}
+        >
           <Tooltip>
             <TooltipTrigger asChild>
               <button
                 type="button"
-                onClick={() => {
-                  setOpen(true);
-                  setMinimized(false);
-                }}
+                onClick={handleOpenAssistant}
                 aria-label="Ask AgriSakhi AI Voice Assistant"
                 data-testid="agrisakhi-fab"
-                className="group relative flex h-12 w-12 sm:h-14 sm:w-14 items-center justify-center rounded-full bg-gradient-to-br from-emerald-600 to-green-700 text-white shadow-lg shadow-emerald-900/25 ring-2 ring-emerald-300/70 transition-all duration-200 hover:scale-105 hover:shadow-emerald-600/40 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-400"
+                className="group relative flex h-12 w-12 sm:h-14 sm:w-14 items-center justify-center rounded-full bg-gradient-to-br from-emerald-600 to-green-700 text-white shadow-lg shadow-emerald-900/25 ring-2 ring-emerald-300/70 transition-transform duration-200 hover:scale-105 hover:shadow-emerald-600/40 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-400"
               >
                 <span className="absolute inset-0 rounded-full bg-emerald-400/35 animate-ping" style={{ animationDuration: "2.8s" }} />
                 <div className="relative flex flex-col items-center justify-center">
@@ -305,31 +436,37 @@ export const AgriSakhiWidget = () => {
             </TooltipTrigger>
             <TooltipContent side="right" className="bg-emerald-950 text-emerald-50 border-emerald-700">
               <p className="font-semibold text-xs">Ask AgriSakhi</p>
-              <p className="text-[11px] text-emerald-200">Voice & Smart Farming AI</p>
+              <p className="text-[11px] text-emerald-200">Drag to move · Click to open</p>
             </TooltipContent>
           </Tooltip>
           <button
             type="button"
-            onClick={() => {
-              setOpen(true);
-              setMinimized(false);
-            }}
-            className="rounded-full bg-emerald-900/90 px-2.5 py-0.5 text-[10px] font-semibold text-white shadow-md backdrop-blur-sm border border-emerald-400/40 hover:bg-emerald-800 transition-colors whitespace-nowrap"
+            onClick={handleOpenAssistant}
+            className="rounded-full bg-emerald-900/90 px-2 py-0.5 text-[10px] font-semibold text-white shadow-md backdrop-blur-sm border border-emerald-400/40 hover:bg-emerald-800 transition-colors whitespace-nowrap"
           >
-            Ask AgriSakhi
+            AgriSakhi
           </button>
         </div>
       )}
 
-      {/* AgriSakhi Chat Panel (Bottom sheet on mobile, compact left-anchored panel on desktop) */}
+      {/* Movable AgriSakhi Chat Panel */}
       {open && !minimized && (
         <section
+          ref={panelRef}
           aria-label="AgriSakhi AI Assistant"
           data-testid="agrisakhi-panel"
-          className="fixed inset-x-2 bottom-2 md:inset-x-auto md:left-4 lg:left-[16.75rem] md:bottom-4 z-50 flex h-[82dvh] md:h-[min(620px,calc(100dvh-5rem))] md:w-[410px] max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-2xl border border-emerald-600/30 bg-card text-card-foreground shadow-2xl animate-in fade-in slide-in-from-bottom-4 duration-200"
+          style={panelPos ? { left: `${panelPos.x}px`, top: `${panelPos.y}px` } : undefined}
+          className={`fixed z-50 flex h-[82dvh] md:h-[min(620px,calc(100dvh-5rem))] w-[min(410px,calc(100vw-1rem))] md:w-[410px] flex-col overflow-hidden rounded-2xl border border-emerald-600/30 bg-card text-card-foreground shadow-2xl animate-in fade-in slide-in-from-bottom-4 duration-200 ${
+            panelPos ? "" : "inset-x-2 bottom-2 md:inset-x-auto md:left-4 lg:left-[16.75rem] md:bottom-4"
+          }`}
         >
-          {/* Header */}
-          <header className="shrink-0 bg-gradient-to-r from-emerald-700 via-emerald-600 to-green-600 px-3.5 py-3 text-white">
+          {/* Draggable Header */}
+          <header
+            data-testid="agrisakhi-panel-header"
+            onPointerDown={handlePanelHeaderPointerDown}
+            title="Drag header to move chat window"
+            className="shrink-0 touch-none select-none cursor-grab active:cursor-grabbing bg-gradient-to-r from-emerald-700 via-emerald-600 to-green-600 px-3.5 py-3 text-white"
+          >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/15 ring-1 ring-white/30">

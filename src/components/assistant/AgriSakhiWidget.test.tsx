@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AgriSakhiWidget } from "./AgriSakhiWidget";
@@ -31,6 +31,7 @@ const mockedApi = api as unknown as {
 describe("AgriSakhiWidget", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    window.localStorage.removeItem("agrolink_agrisakhi_fab_pos");
     signInAs("farmer");
     mockedApi.get.mockImplementation(async (url: string) => {
       if (url === "/assistant/status") {
@@ -103,5 +104,60 @@ describe("AgriSakhiWidget", () => {
 
     await user.click(screen.getByRole("button", { name: "Close AgriSakhi" }));
     expect(screen.queryByTestId("agrisakhi-panel")).not.toBeInTheDocument();
+  });
+
+  it("supports dragging the floating circle and open chat panel without misfiring clicks", async () => {
+    const dispatchPointer = (
+      target: EventTarget,
+      type: "pointerdown" | "pointermove" | "pointerup",
+      clientX = 0,
+      clientY = 0
+    ) => {
+      const ev = new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        clientX,
+        clientY,
+        button: 0,
+      });
+      Object.defineProperty(ev, "pointerType", { value: "mouse" });
+      act(() => {
+        target.dispatchEvent(ev);
+      });
+    };
+
+    const user = userEvent.setup();
+    renderApp(
+      <TooltipProvider>
+        <AgriSakhiWidget />
+      </TooltipProvider>
+    );
+
+    const wrapper = screen.getByTestId("agrisakhi-fab-wrapper");
+    const fab = screen.getByTestId("agrisakhi-fab");
+
+    dispatchPointer(wrapper, "pointerdown", 20, 20);
+    dispatchPointer(window, "pointermove", 180, 140);
+    dispatchPointer(window, "pointerup", 180, 140);
+
+    expect(wrapper.style.left).toBe("160px");
+    expect(wrapper.style.top).toBe("120px");
+    expect(window.localStorage.getItem("agrolink_agrisakhi_fab_pos")).toBe(JSON.stringify({ x: 160, y: 120 }));
+
+    // Simulated click immediately after a drag (>6px) should reset drag flag and not open panel
+    fireEvent.click(fab);
+    expect(screen.queryByTestId("agrisakhi-panel")).not.toBeInTheDocument();
+
+    // Subsequent normal click opens the chat panel
+    await user.click(fab);
+    const panel = await screen.findByTestId("agrisakhi-panel");
+    const header = screen.getByTestId("agrisakhi-panel-header");
+
+    dispatchPointer(header, "pointerdown", 50, 50);
+    dispatchPointer(window, "pointermove", 200, 120);
+    dispatchPointer(window, "pointerup", 200, 120);
+
+    expect(panel.style.left).toBe("150px");
+    expect(panel.style.top).toBe("70px");
   });
 });

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { Bell, Bot, Calendar, CalendarClock, CheckCircle2, Clock, Cloud, MapPin, Sparkles, Star, SwitchCamera, ToggleLeft, ToggleRight, UserCheck, Wallet } from "lucide-react";
+import { Bell, Calendar, CalendarClock, CheckCircle2, Clock, Cloud, MapPin, ToggleLeft, ToggleRight, UserCheck, Wallet } from "lucide-react";
 import DashboardLayout from "@/components/dashboard/DashboardLayout";
 import { EmptyState, ErrorState, GridSkeleton, PageHeader, StatCard, StatusBadge } from "@/components/common/StateViews";
 import { Button } from "@/components/ui/button";
@@ -105,32 +105,6 @@ export const ProviderDashboard = ({ role }: { role: "worker" | "owner" }) => {
             {role === "owner" && <StatCard label={t("app.dash.myListings")} value={listings.data?.pagination.total ?? "—"} />}
             <StatCard label={t("app.dash.unread")} value={unreadCount} icon={<Bell className="h-4 w-4" />} />
           </div>
-
-          {/* AI Intelligence & Advisory Banner */}
-          <section className="agro-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-gradient-to-r from-primary/10 to-teal-500/10 border-primary/20">
-            <div className="flex items-center gap-3">
-              <div className="p-2.5 bg-primary/20 text-primary rounded-xl shrink-0">
-                <Bot className="h-6 w-6" />
-              </div>
-              <div>
-                <h4 className="font-semibold text-sm flex items-center gap-2">
-                  <span>AI Agricultural Assistant</span>
-                  <span className="text-[10px] bg-primary/20 text-primary px-1.5 py-0.5 rounded-full font-medium">Bilingual EN/KN</span>
-                </h4>
-                <p className="text-xs text-muted-foreground">
-                  {role === "owner"
-                    ? "Check APMC Mandi rates, machinery utilization tips, and regional agricultural demand."
-                    : "Check field advisories, weather safety guidelines, and live APMC market prices."}
-                </p>
-              </div>
-            </div>
-            <Button asChild size="sm" className="shrink-0 gap-1.5">
-              <Link to={`${base}/ai`}>
-                <Sparkles className="h-3.5 w-3.5" />
-                <span>Open Assistant</span>
-              </Link>
-            </Button>
-          </section>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="agro-card p-4 flex items-center justify-between gap-4 border-l-4 border-l-amber-500">

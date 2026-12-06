@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { Calendar, CreditCard, Package, Search, Sprout, Tractor, Users, Leaf, Cloud, Bell, MapPin, Bot, Sparkles, Star, CalendarClock, ArrowRight, UserCheck, Tag } from "lucide-react";
+import { Calendar, CreditCard, Package, Search, Sprout, Tractor, Users, Leaf, Cloud, Bell, MapPin, Star, CalendarClock, UserCheck, Tag } from "lucide-react";
 import DashboardLayout from "@/components/dashboard/DashboardLayout";
 import { LocationControl } from "@/components/common/LocationControl";
 import { EmptyState, ErrorState, GridSkeleton, PageHeader, StatCard, StatusBadge } from "@/components/common/StateViews";
@@ -20,7 +20,6 @@ const ACTIONS = [
   { to: "seeds", icon: Sprout, key: "seeds" },
   { to: "fertilizers", icon: Leaf, key: "fertilizers" },
   { to: "weather", icon: Cloud, key: "weather" },
-  { to: "ai", icon: Bot, key: "ai" },
   { to: "offers", icon: Tag, key: "offers" },
   { to: "search", icon: Search, key: "search" },
 ] as const;
@@ -62,45 +61,15 @@ const FarmerDashboard = () => {
           </div>
 
           {/* Quick Actions */}
-          <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-9">
+          <section className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
             {ACTIONS.map((a) => (
               <Link key={a.key} to={`/dashboard/farmer/${a.to}`} className="agro-card agro-card-interactive items-center gap-2 p-4 text-center">
                 <a.icon className="h-6 w-6 text-primary" />
                 <span className="text-sm font-medium">
-                  {a.key === "map" ? "GPS Map" : a.key === "ai" ? "AI Farming" : a.key === "offers" ? "Offers" : t(`app.dash.action.${a.key}`)}
+                  {a.key === "map" ? "GPS Map" : a.key === "offers" ? "Offers" : t(`app.dash.action.${a.key}`)}
                 </span>
               </Link>
             ))}
-          </section>
-
-          {/* AI Agriculture Feature Banner */}
-          <section className="agro-card p-5 bg-gradient-to-r from-emerald-500/10 via-teal-500/10 to-primary/10 border-primary/20">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div className="flex items-start gap-3">
-                <div className="p-3 bg-primary/20 rounded-xl text-primary shrink-0 mt-0.5">
-                  <Bot className="h-6 w-6" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h3 className="font-semibold text-base">Smart AI Farming Intelligence</h3>
-                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold bg-primary/20 text-primary px-2 py-0.5 rounded-full">
-                      <Sparkles className="h-3 w-3" /> Bilingual EN/KN
-                    </span>
-                  </div>
-                  <p className="text-xs text-muted-foreground mt-1 max-w-xl">
-                    Get bilingual agronomy advice, smart crop recommendations calibrated by soil & rainfall, and live Agmarknet APMC Mandi commodity rates.
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <Button asChild size="sm" className="gap-1.5 shadow-sm">
-                  <Link to="/dashboard/farmer/ai">
-                    <span>Open AI Assistant</span>
-                    <ArrowRight className="h-4 w-4" />
-                  </Link>
-                </Button>
-              </div>
-            </div>
           </section>
 
           {/* Location Bar */}
