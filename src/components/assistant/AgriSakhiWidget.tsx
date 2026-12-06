@@ -33,9 +33,11 @@ import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLanguage } from "@/contexts/LanguageContext";
+import { useGeolocation } from "@/hooks/useGeolocation";
 import { useVoiceAssistant } from "@/hooks/useVoiceAssistant";
 import { getErrorMessage } from "@/lib/api";
 import { formatINR } from "@/lib/format";
+import { syncUserGpsLocation, syncUserManualLocation } from "@/services/locationSync";
 import {
   clearAssistantHistory,
   deleteConversationApi,
@@ -88,6 +90,7 @@ export const AgriSakhiWidget = () => {
   const { user, isAuthenticated, setUserFromServer } = useAuth();
   const { lang: appLang } = useLanguage();
   const qc = useQueryClient();
+  const { locate: geoLocate } = useGeolocation();
 
   const [open, setOpen] = useState(false);
   const [minimized, setMinimized] = useState(false);
@@ -103,6 +106,7 @@ export const AgriSakhiWidget = () => {
   const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(() =>
     user?.coordinates ? { lat: user.coordinates.lat, lng: user.coordinates.lng } : null
   );
+  const [accuracyMeters, setAccuracyMeters] = useState<number | undefined>(undefined);
   const [locating, setLocating] = useState(false);
   const [nearbyBusy, setNearbyBusy] = useState(false);
   const [browserOnline, setBrowserOnline] = useState(() =>
@@ -256,10 +260,12 @@ export const AgriSakhiWidget = () => {
   }, [appLang]);
 
   useEffect(() => {
-    if (user?.coordinates && !coords) {
+    if (user?.coordinates) {
       setCoords({ lat: user.coordinates.lat, lng: user.coordinates.lng });
+    } else {
+      setCoords(null);
     }
-  }, [user?.coordinates, coords]);
+  }, [user?.coordinates]);
 
   const statusQuery = useQuery({
     queryKey: ["agrisakhi-status"],
@@ -359,6 +365,7 @@ export const AgriSakhiWidget = () => {
         sessionHistory,
         lat: useCoords?.lat,
         lng: useCoords?.lng,
+        accuracyMeters,
         locationText: (overrideLocationText ?? manualPlace).trim() || undefined,
       };
       return viaVoice
@@ -530,26 +537,39 @@ export const AgriSakhiWidget = () => {
     }
   };
 
-  const requestGpsLocation = (onResolved?: (nextCoords: { lat: number; lng: number }) => void) => {
-    if (!navigator.geolocation) {
-      toast.error("GPS is unavailable in this browser. Enter your village, town, or PIN code.");
-      return;
-    }
+  const requestGpsLocation = async (onResolved?: (nextCoords: { lat: number; lng: number }) => void) => {
     setLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const next = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-        setCoords(next);
-        setLocating(false);
-        toast.success("Location detected for nearby search");
-        onResolved?.(next);
-      },
-      () => {
-        setLocating(false);
-        toast.error("Location permission denied. Enter your village, town, district, or PIN code.");
-      },
-      { timeout: 8000, maximumAge: 120000 }
-    );
+    try {
+      const pos = await geoLocate();
+      if (!pos) {
+        toast.error("Location permission denied or unavailable. Enter your village, town, district, or PIN code.");
+        return;
+      }
+      const next = { lat: pos.lat, lng: pos.lng };
+      setCoords(next);
+      setAccuracyMeters(Math.round(pos.accuracy));
+      const { resolvedAddress } = await syncUserGpsLocation({
+        lat: pos.lat,
+        lng: pos.lng,
+        qc,
+        setUserFromServer,
+      });
+      if (resolvedAddress) {
+        setManualPlace(resolvedAddress);
+      }
+      if (pos.accuracy > 3000) {
+        toast.info(
+          `Detected network location (${resolvedAddress || "coords updated"}, ~${Math.round(pos.accuracy / 1000)} km accuracy). Enter a village/PIN to refine.`
+        );
+      } else {
+        toast.success(resolvedAddress ? `Location synced: ${resolvedAddress}` : "Location synced across AgroLink");
+      }
+      onResolved?.(next);
+    } catch {
+      toast.error("Could not save GPS location. Please enter your village or PIN code.");
+    } finally {
+      setLocating(false);
+    }
   };
 
   const runNearbyLookup = async (
@@ -1046,9 +1066,15 @@ export const AgriSakhiWidget = () => {
                           size="sm"
                           variant="outline"
                           disabled={!inlinePlace.trim() || nearbyBusy}
-                          onClick={() => {
-                            setManualPlace(inlinePlace.trim());
-                            void runNearbyLookup(m.nearbyResults?.serviceType || "all", null, inlinePlace.trim());
+                          onClick={async () => {
+                            const place = inlinePlace.trim();
+                            setManualPlace(place);
+                            try {
+                              await syncUserManualLocation({ address: place, qc, setUserFromServer });
+                            } catch {
+                              // Continue local lookup even if profile update fails
+                            }
+                            void runNearbyLookup(m.nearbyResults?.serviceType || "all", null, place);
                           }}
                           className="h-7 text-xs shrink-0"
                         >

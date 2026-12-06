@@ -427,4 +427,74 @@ describe("AgriSakhi Real AI Assistant Integration", () => {
       global.fetch = originalFetch;
     }
   });
+
+  test("reverse-geocode, geocode, and live location context in AgriSakhi chat", async () => {
+    const originalFetch = global.fetch;
+    process.env.GEMINI_API_KEY = "live_test_gemini_secret";
+    let lastSystemPrompt = "";
+
+    global.fetch = jest.fn(async (url, init) => {
+      if (String(url).includes("nominatim.openstreetmap.org/reverse")) {
+        return {
+          ok: true,
+          json: async () => ({
+            display_name: "Kuvempunagar, Mysuru, Karnataka, India",
+            address: {
+              suburb: "Kuvempunagar",
+              state_district: "Mysuru",
+              state: "Karnataka",
+              postcode: "570023",
+            },
+          }),
+        };
+      }
+      if (String(url).includes("nominatim.openstreetmap.org/search")) {
+        return {
+          ok: true,
+          json: async () => [{ lat: "12.5218", lon: "76.8951", display_name: "Mandya, Karnataka, India" }],
+        };
+      }
+      const body = JSON.parse(init.body);
+      lastSystemPrompt = body.system_instruction?.parts?.[0]?.text || "";
+      return {
+        ok: true,
+        json: async () => ({
+          candidates: [{ content: { parts: [{ text: "You are near Mysuru, Karnataka (12.2958, 76.6394)." }] } }],
+        }),
+      };
+    });
+
+    try {
+      const rev = await request(app)
+        .get("/api/assistant/reverse-geocode?lat=12.2958&lng=76.6394")
+        .set(farmer1.auth);
+      expect(rev.status).toBe(200);
+      expect(rev.body.data.address).toContain("Kuvempunagar");
+      expect(rev.body.data.address).toContain("Mysuru");
+
+      const geo = await request(app)
+        .get("/api/assistant/geocode?q=Mandya")
+        .set(farmer1.auth);
+      expect(geo.status).toBe(200);
+      expect(geo.body.data.lat).toBeCloseTo(12.5218, 3);
+
+      const chatLoc = await request(app)
+        .post("/api/assistant/chat")
+        .set(farmer1.auth)
+        .send({
+          message: "Can you tell my current location where I am?",
+          lat: 12.2958,
+          lng: 76.6394,
+          locationText: "Kuvempunagar, Mysuru",
+          language: "en",
+          newConversation: true,
+        });
+      expect(chatLoc.status).toBe(200);
+      expect(lastSystemPrompt).toContain("12.29580, 76.63940");
+      expect(lastSystemPrompt).toContain("Kuvempunagar, Mysuru");
+    } finally {
+      delete process.env.GEMINI_API_KEY;
+      global.fetch = originalFetch;
+    }
+  });
 });

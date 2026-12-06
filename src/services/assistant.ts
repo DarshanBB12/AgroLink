@@ -99,6 +99,7 @@ export const sendAssistantChat = (payload: {
   sessionHistory?: SessionHistoryTurn[];
   lat?: number;
   lng?: number;
+  accuracyMeters?: number;
   locationText?: string;
 }) => unwrap<AssistantChatMessage>(api.post("/assistant/chat", payload));
 
@@ -110,8 +111,24 @@ export const sendAssistantVoice = (payload: {
   sessionHistory?: SessionHistoryTurn[];
   lat?: number;
   lng?: number;
+  accuracyMeters?: number;
   locationText?: string;
 }) => unwrap<AssistantChatMessage>(api.post("/assistant/voice", payload));
+
+export const reverseGeocodeApi = (lat: number, lng: number) =>
+  unwrap<{
+    lat: number;
+    lng: number;
+    address: string;
+    displayName: string;
+    locality: string;
+    district: string;
+    state: string;
+    postcode: string;
+  }>(api.get("/assistant/reverse-geocode", { params: { lat, lng } }));
+
+export const geocodeAddressApi = (q: string) =>
+  unwrap<{ lat: number; lng: number; displayName: string } | null>(api.get("/assistant/geocode", { params: { q } }));
 
 export const transcribeAssistantAudio = (payload: {
   audioBase64: string;

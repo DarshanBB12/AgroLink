@@ -1,17 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Crosshair, Filter, Layers, MapPin, Navigation, Sparkles, Tractor, Users, Sprout, Leaf, ExternalLink } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLanguage } from "@/contexts/LanguageContext";
+import { useGeolocation } from "@/hooks/useGeolocation";
 import { formatINR } from "@/lib/format";
 import { getCoordinatesForLocation } from "@/lib/geo";
 import { searchListings } from "@/services/marketplace";
 import type { Listing, ListingType } from "@/types/api";
-import { saveLocationApi } from "@/services/profile";
+import { syncUserGpsLocation } from "@/services/locationSync";
 import { ListingDialog } from "@/components/marketplace/ListingDialog";
 
 interface GpsMapProps {
@@ -68,6 +70,8 @@ const createCustomIcon = (type: string, name: string, isUser = false) => {
 export const GpsMap = ({ initialType = "all", height = "650px", showSidebar = true }: GpsMapProps) => {
   const { user, setUserFromServer } = useAuth();
   const { t } = useLanguage();
+  const qc = useQueryClient();
+  const { locate } = useGeolocation();
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
@@ -126,28 +130,32 @@ export const GpsMap = ({ initialType = "all", height = "650px", showSidebar = tr
     };
   }, []);
 
-  // Update User marker and Radius circle
+  // Update User marker, Popup, Map center and Radius circle whenever user location changes across the app
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map || !user?.coordinates) return;
 
     const { lat, lng } = user.coordinates;
+    const popupHtml = `
+      <div style="text-align: center; font-size: 13px;">
+        <strong style="color: #16a34a;">📍 Your Location</strong><br/>
+        <span>${user.location || `${lat.toFixed(4)}, ${lng.toFixed(4)}`}</span>
+      </div>
+    `;
 
     if (userMarkerRef.current) {
       userMarkerRef.current.setLatLng([lat, lng]);
+      userMarkerRef.current.setPopupContent(popupHtml);
     } else {
       userMarkerRef.current = L.marker([lat, lng], {
         icon: createCustomIcon("user", "You", true),
         zIndexOffset: 1000,
       })
         .addTo(map)
-        .bindPopup(`
-          <div style="text-align: center; font-size: 13px;">
-            <strong style="color: #16a34a;">📍 Your Location</strong><br/>
-            <span>${user.location || `${lat.toFixed(2)}, ${lng.toFixed(2)}`}</span>
-          </div>
-        `);
+        .bindPopup(popupHtml);
     }
+
+    map.flyTo([lat, lng], Math.max(map.getZoom(), 11), { duration: 1 });
 
     if (radiusCircleRef.current) {
       radiusCircleRef.current.remove();
@@ -162,7 +170,7 @@ export const GpsMap = ({ initialType = "all", height = "650px", showSidebar = tr
         dashArray: "4, 6",
       }).addTo(map);
     }
-  }, [user?.coordinates, radiusKm]);
+  }, [user?.coordinates, user?.location, radiusKm]);
 
   // Update Marketplace Markers
   useEffect(() => {
@@ -223,41 +231,36 @@ export const GpsMap = ({ initialType = "all", height = "650px", showSidebar = tr
     });
   }, [listings]);
 
-  // Handle "Locate Me" GPS button
-  const handleLocateMe = () => {
-    if (!navigator.geolocation) {
-      alert("Geolocation is not supported by your browser");
-      return;
-    }
+  // Handle "Locate Me" GPS button and sync across Map, Weather, Dashboard & AgriSakhi
+  const handleLocateMe = async () => {
     setLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const lat = pos.coords.latitude;
-        const lng = pos.coords.longitude;
-        setLocating(false);
-
-        if (mapInstanceRef.current) {
-          mapInstanceRef.current.flyTo([lat, lng], 13, { duration: 1.5 });
-        }
-
-        try {
-          const updated = await saveLocationApi({
-            lat,
-            lng,
-            source: "gps",
-            address: user?.location || undefined,
-          });
-          setUserFromServer(updated);
-        } catch {
-          // silently handle if offline
-        }
-      },
-      (err) => {
-        setLocating(false);
-        console.warn("GPS error:", err.message);
-      },
-      { timeout: 10000, enableHighAccuracy: true }
-    );
+    try {
+      const pos = await locate();
+      if (!pos) {
+        toast.error("Could not detect GPS location. Allow permission or update location on Dashboard/Settings.");
+        return;
+      }
+      if (mapInstanceRef.current) {
+        mapInstanceRef.current.flyTo([pos.lat, pos.lng], 13, { duration: 1.2 });
+      }
+      const { resolvedAddress } = await syncUserGpsLocation({
+        lat: pos.lat,
+        lng: pos.lng,
+        qc,
+        setUserFromServer,
+      });
+      if (pos.accuracy > 3000) {
+        toast.info(
+          `Detected approximate Wi-Fi location (${resolvedAddress || "coords updated"}, ~${Math.round(pos.accuracy / 1000)} km accuracy).`
+        );
+      } else {
+        toast.success(resolvedAddress ? `Location synced: ${resolvedAddress}` : "GPS location synced across AgroLink");
+      }
+    } catch {
+      toast.error("Failed to sync GPS location right now.");
+    } finally {
+      setLocating(false);
+    }
   };
 
   const focusOnItem = (item: Listing) => {
@@ -356,12 +359,14 @@ export const GpsMap = ({ initialType = "all", height = "650px", showSidebar = tr
           <div ref={mapContainerRef} className="h-full w-full z-10" />
 
           {/* Map Overlay Badge */}
-          <div className="absolute top-3 left-3 z-[400] flex items-center gap-2 rounded-lg bg-background/90 px-3 py-1.5 text-xs font-medium backdrop-blur-md shadow-md border border-border/80">
-            <span className="relative flex h-2 w-2">
+          <div className="absolute top-3 left-3 z-[400] flex items-center gap-2 rounded-lg bg-background/90 px-3 py-1.5 text-xs font-medium backdrop-blur-md shadow-md border border-border/80 max-w-[calc(100%-1.5rem)]">
+            <span className="relative flex h-2 w-2 shrink-0">
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
               <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
             </span>
-            <span>{listings.length} Farm Resources Active</span>
+            <span className="truncate">
+              {listings.length} Farm Resources{user?.location ? ` · 📍 ${user.location}` : ""}
+            </span>
           </div>
         </div>
 

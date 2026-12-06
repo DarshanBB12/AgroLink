@@ -8,6 +8,7 @@ const { serializeSelf } = require("../utils/serializers");
 const aiSvc = require("../services/aiService");
 const nearbySvc = require("../services/agrisakhiNearbyService");
 const searchSvc = require("../services/smartSearchParser");
+const { parseCoords } = require("../utils/geo");
 
 const ALLOWED_LANGS = ["en", "kn", "hi", "te", "ta"];
 
@@ -189,6 +190,37 @@ const handleConversationalMessage = async (req, { intent = "chat" } = {}) => {
     }
   }
 
+  let locationContext = "";
+  const bodyCoords = parseCoords(req.body.lat, req.body.lng);
+  const profileCoords =
+    req.user?.geo?.coordinates?.length === 2
+      ? { lat: req.user.geo.coordinates[1], lng: req.user.geo.coordinates[0] }
+      : null;
+  const activeCoords = bodyCoords || profileCoords;
+  const isAskingOwnLocation = /(where am i|my current location|my location|current location|which place|what city|what village|ನಾನು ಎಲ್ಲಿ|मेरा स्थान)/i.test(
+    rawText
+  );
+
+  if (activeCoords) {
+    let resolvedAddress = req.body.locationText || req.user?.location || "";
+    if ((isAskingOwnLocation || !resolvedAddress || bodyCoords) && process.env.NODE_ENV !== "test") {
+      const rev = await nearbySvc.reverseGeocodeCoords(activeCoords.lat, activeCoords.lng);
+      if (rev?.address) resolvedAddress = rev.address;
+    }
+    const accuracyNote =
+      typeof req.body.accuracyMeters === "number" && req.body.accuracyMeters > 3000
+        ? ` (Browser reported coarse Wi-Fi/network accuracy ~${Math.round(req.body.accuracyMeters / 1000)} km; if on a desktop PC, typing a village or PIN code refines this.)`
+        : "";
+    locationContext = `Coordinates: ${activeCoords.lat.toFixed(5)}, ${activeCoords.lng.toFixed(5)} | Place: ${
+      resolvedAddress || "Address lookup unavailable"
+    }${accuracyNote}`;
+  } else if (req.body.locationText || req.user?.location) {
+    locationContext = `Saved/Typed Place: ${req.body.locationText || req.user.location} (No exact GPS coordinates shared yet)`;
+  } else if (isAskingOwnLocation) {
+    locationContext =
+      "NO GPS COORDINATES OR SAVED ADDRESS SHARED YET. Politely tell the farmer you cannot see their location without permission, and ask them to tap 'Use GPS' / 'Detect my current location' or enter their village/PIN code.";
+  }
+
   const aiPromptText =
     resolvedIntent === "nearby" || resolvedIntent === "search"
       ? `${rawText}\n\n[Respond naturally in 2-5 short sentences strictly using only the verified search results in context. Never invent prices, phone numbers, or business names.]`
@@ -201,6 +233,7 @@ const handleConversationalMessage = async (req, { intent = "chat" } = {}) => {
     history,
     marketplaceContext,
     nearbyContext,
+    locationContext,
   });
 
   const compactSearchResults = searchResultPayload
@@ -456,11 +489,39 @@ const transcribe = asyncHandler(async (req, res) => {
   res.status(200).json({ success: true, data: result });
 });
 
+const reverseGeocode = asyncHandler(async (req, res) => {
+  const coords = parseCoords(req.query.lat, req.query.lng);
+  if (!coords) throw new ApiError(400, "Valid lat and lng query parameters are required");
+  const result = await nearbySvc.reverseGeocodeCoords(coords.lat, coords.lng);
+  res.status(200).json({
+    success: true,
+    data: result || {
+      lat: coords.lat,
+      lng: coords.lng,
+      address: `${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)}`,
+      displayName: "",
+      locality: "",
+      district: "",
+      state: "",
+      postcode: "",
+    },
+  });
+});
+
+const geocode = asyncHandler(async (req, res) => {
+  const q = String(req.query.q || "").trim();
+  if (!q) throw new ApiError(400, "Query q is required");
+  const result = await nearbySvc.geocodeLocation(q);
+  res.status(200).json({ success: true, data: result });
+});
+
 module.exports = {
   status,
   chat,
   voice,
   transcribe,
+  reverseGeocode,
+  geocode,
   listConversations,
   createConversation,
   getConversation,

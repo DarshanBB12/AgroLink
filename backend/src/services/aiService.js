@@ -102,11 +102,17 @@ const getProviderConfig = () => {
   };
 };
 
-const buildSystemPrompt = ({ language = "en", user, marketplaceContext = "", nearbyContext = "" } = {}) => {
+const buildSystemPrompt = ({
+  language = "en",
+  user,
+  marketplaceContext = "",
+  nearbyContext = "",
+  locationContext = "",
+} = {}) => {
   const langLabel = LANG_NAMES[language] || LANG_NAMES.en;
   const farmerInfo = [
     user?.name ? `Farmer Name: ${String(user.name).split(" ")[0]}` : null,
-    user?.location ? `Location: ${user.location}` : null,
+    user?.location ? `Saved Location: ${user.location}` : null,
     user?.farmSize ? `Farm Size: ${user.farmSize}` : null,
     Array.isArray(user?.cropTypes) && user.cropTypes.length ? `Saved Crops: ${user.cropTypes.join(", ")}` : null,
   ]
@@ -123,6 +129,11 @@ const buildSystemPrompt = ({ language = "en", user, marketplaceContext = "", nea
 
   if (farmerInfo) {
     sections.push(`FARMER PROFILE:\n${farmerInfo}`);
+  }
+  if (locationContext) {
+    sections.push(
+      `CURRENT VERIFIED FARMER LOCATION CONTEXT (use this exact resolved place & coordinates when the farmer asks where they are or asks for local advice; never guess a location if not provided):\n${locationContext}`
+    );
   }
   if (marketplaceContext) {
     sections.push(
@@ -316,6 +327,7 @@ const generateReply = async ({
   history = [],
   marketplaceContext = "",
   nearbyContext = "",
+  locationContext = "",
 }) => {
   const cfg = getProviderConfig();
   if (!cfg.configured) {
@@ -326,7 +338,7 @@ const generateReply = async ({
     );
   }
 
-  const systemPrompt = buildSystemPrompt({ language, user, marketplaceContext, nearbyContext });
+  const systemPrompt = buildSystemPrompt({ language, user, marketplaceContext, nearbyContext, locationContext });
   const cleanHistory = sanitizeHistory(history);
 
   let text = "";

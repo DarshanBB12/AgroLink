@@ -48,22 +48,76 @@ const detectServiceCategory = (text = "") => {
 const geocodeLocation = async (locationText) => {
   const q = String(locationText || "").trim();
   if (!q) return null;
-  const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=in&q=${encodeURIComponent(q)}`;
+  const fetchGeo = async (countryFilter) => {
+    const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1${countryFilter ? "&countrycodes=in" : ""}&q=${encodeURIComponent(q)}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 7000);
+    try {
+      const res = await fetch(url, {
+        headers: { "User-Agent": "AgroLink-SmartFarm/1.0 (agrisakhi-nearby)" },
+        signal: controller.signal,
+      });
+      if (!res.ok) return null;
+      const list = await res.json();
+      if (!Array.isArray(list) || list.length === 0) return null;
+      const hit = list[0];
+      return {
+        lat: Number(hit.lat),
+        lng: Number(hit.lon),
+        displayName: hit.display_name || q,
+      };
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  return (await fetchGeo(true)) || (await fetchGeo(false));
+};
+
+const reverseGeocodeCoords = async (lat, lng) => {
+  const coords = parseCoords(lat, lng);
+  if (!coords) return null;
+  const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${coords.lat}&lon=${coords.lng}&zoom=16&addressdetails=1`;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 7000);
+  const timer = setTimeout(() => controller.abort(), 6000);
   try {
     const res = await fetch(url, {
-      headers: { "User-Agent": "AgroLink-SmartFarm/1.0 (agrisakhi-nearby)" },
+      headers: { "User-Agent": "AgroLink-SmartFarm/1.0 (agrisakhi-reverse-geo)" },
       signal: controller.signal,
     });
     if (!res.ok) return null;
-    const list = await res.json();
-    if (!Array.isArray(list) || list.length === 0) return null;
-    const hit = list[0];
+    const json = await res.json();
+    const addr = json?.address || {};
+    const locality =
+      addr.village ||
+      addr.suburb ||
+      addr.neighbourhood ||
+      addr.town ||
+      addr.city_district ||
+      addr.city ||
+      "";
+    const district = addr.state_district || addr.county || addr.city || "";
+    const state = addr.state || "";
+    const postcode = addr.postcode || "";
+
+    const parts = [];
+    for (const part of [locality, district, state]) {
+      const trimmed = String(part || "").trim();
+      if (trimmed && !parts.some((p) => p.toLowerCase() === trimmed.toLowerCase())) {
+        parts.push(trimmed);
+      }
+    }
+    const shortLabel = parts.join(", ") + (postcode ? ` ${postcode}` : "");
     return {
-      lat: Number(hit.lat),
-      lng: Number(hit.lon),
-      displayName: hit.display_name || q,
+      lat: coords.lat,
+      lng: coords.lng,
+      address: shortLabel || json?.display_name || `${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)}`,
+      displayName: json?.display_name || shortLabel || "",
+      locality: locality || district || "",
+      district,
+      state,
+      postcode,
     };
   } catch {
     return null;
@@ -300,4 +354,4 @@ const findNearbyServices = async ({ lat, lng, locationText, serviceType = "all",
   };
 };
 
-module.exports = { findNearbyServices, geocodeLocation, detectServiceCategory, haversineKm };
+module.exports = { findNearbyServices, geocodeLocation, reverseGeocodeCoords, detectServiceCategory, haversineKm };

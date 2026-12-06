@@ -82,6 +82,8 @@ router.get("/history", c.getHistory);
 router.delete("/history", c.clearHistory);
 router.put("/preferences", c.updatePreferences);
 router.get("/nearby", c.nearby);
+router.get("/reverse-geocode", c.reverseGeocode);
+router.get("/geocode", c.geocode);
 router.post(
   "/search",
   [body("query").isString().trim().isLength({ min: 1, max: 500 }).withMessage("Search query is required")],
