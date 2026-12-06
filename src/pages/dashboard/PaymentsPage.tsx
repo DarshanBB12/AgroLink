@@ -51,11 +51,29 @@ const PaymentsPage = () => {
               <div className="agro-card-body sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0">
                   <Link to={`/dashboard/farmer/payments/${p.id}`} className="agro-card-title hover:underline">{p.description}</Link>
-                  <p className="agro-card-meta">{p.transactionRef} · {formatDateTime(p.paidAt || p.createdAt)}</p>
+                  <p className="agro-card-meta flex-wrap">
+                    <span className="font-mono">{p.transactionRef}</span>
+                    {p.razorpayPaymentId && <span>· {p.razorpayPaymentId}</span>}
+                    <span>· {p.isTest ? t("app.payments.testMethod") : `Razorpay${p.paymentMethodDetail ? ` (${p.paymentMethodDetail.toUpperCase()})` : ""}`}</span>
+                    <span>· {formatDateTime(p.paidAt || p.createdAt)}</span>
+                  </p>
+                  {p.couponCode && (
+                    <p className="text-xs text-emerald-600 mt-0.5">
+                      Coupon {p.couponCode} applied (Saved {formatINR(p.discountAmount || 0, { decimals: true })})
+                    </p>
+                  )}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <StatusBadge status={p.status} />{p.isTest && <TestModeBadge />}
-                  <span className="agro-price">{formatINR(p.amount, { decimals: true })}</span>
+                  <div className="text-right">
+                    <span className="agro-price">{formatINR(p.amount, { decimals: true })}</span>
+                    {p.originalAmount != null && p.originalAmount > p.amount && (
+                      <span className="ml-1.5 text-xs text-muted-foreground line-through">{formatINR(p.originalAmount)}</span>
+                    )}
+                  </div>
+                  <Button size="sm" variant="outline" asChild className="h-8 text-xs">
+                    <Link to={`/dashboard/farmer/payments/${p.id}`}>Details</Link>
+                  </Button>
                   {p.status === "completed" && <Button size="icon" variant="ghost" aria-label={t("app.payments.invoice")} onClick={() => void downloadInvoice(p).catch((e) => toast.error(getErrorMessage(e)))}><Download className="h-4 w-4" /></Button>}
                 </div>
               </div>

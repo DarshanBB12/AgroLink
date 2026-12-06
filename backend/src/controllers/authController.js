@@ -24,12 +24,28 @@ const generateToken = (user, remember = true) => {
   return jwt.sign({ id: user._id, tv: user.tokenVersion || 0 }, process.env.JWT_SECRET, { expiresIn });
 };
 
+const COOKIE_NAME = "agrolink_token";
+
+const cookieOptions = (remember = true) => {
+  const isProd = process.env.NODE_ENV === "production";
+  const maxAgeMs = remember ? 7 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000;
+  return {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: isProd ? "strict" : "lax",
+    path: "/",
+    ...(remember ? { maxAge: maxAgeMs } : {}),
+  };
+};
+
 const sendTokenResponse = (user, statusCode, res, { remember = true, message } = {}) => {
   const role = normalizeRole(user.role);
+  const token = generateToken(user, remember);
+  res.cookie(COOKIE_NAME, token, cookieOptions(remember));
   res.status(statusCode).json({
     success: true,
     message,
-    token: generateToken(user, remember),
+    token,
     user: serializeSelf(user),
     redirectTo: roleDashboardMap[role] || "/dashboard",
   });
@@ -84,10 +100,19 @@ const login = asyncHandler(async (req, res) => {
   return sendTokenResponse(user, 200, res, { remember: remember !== false, message: "Login successful!" });
 });
 
-// JWTs are stateless; logout is performed client-side by discarding the token. This endpoint
-// exists so clients have a single, explicit call and so we can mark the user offline.
+// Server-side token revocation: bumping tokenVersion invalidates the current JWT immediately
+// and clears the HttpOnly cookie.
 const logout = asyncHandler(async (req, res) => {
-  await User.updateOne({ _id: req.user._id }, { $set: { isOnline: false, lastSeen: new Date() } });
+  await User.updateOne(
+    { _id: req.user._id },
+    { $set: { isOnline: false, lastSeen: new Date() }, $inc: { tokenVersion: 1 } }
+  );
+  res.clearCookie(COOKIE_NAME, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: process.env.NODE_ENV === "production" ? "strict" : "lax",
+    path: "/",
+  });
   res.status(200).json({ success: true, message: "Logged out" });
 });
 

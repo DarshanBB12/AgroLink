@@ -15,13 +15,33 @@ const TransactionDetailPage = () => {
   const { t } = useLanguage();
   const query = useQuery({ queryKey: ["payment", id], queryFn: () => getPayment(id) });
   const p = query.data;
+  const methodLabel = p
+    ? p.isTest
+      ? t("app.payments.testMethod")
+      : p.mode === "offline"
+      ? t("app.payments.offline")
+      : `Razorpay${p.paymentMethodDetail ? ` (${p.paymentMethodDetail.toUpperCase()})` : ""}`
+    : "";
+
   const rows: [string, React.ReactNode][] = p ? [
-    [t("app.payments.txnId"), <span key="a" className="break-all">{p.transactionRef}</span>],
+    [t("app.payments.txnId"), <span key="a" className="break-all font-mono text-xs">{p.transactionRef}</span>],
+    ...(p.orderId || p.relatedId ? [["Order / Reference ID", <span key="ord" className="break-all font-mono text-xs">{p.orderId || p.relatedId}</span>] as [string, React.ReactNode]] : []),
+    ["Gateway Payment ID", <span key="rzp" className="break-all font-mono text-xs">{p.razorpayPaymentId || (p.isTest ? "Simulated (Test Mode)" : "—")}</span>],
     [t("app.payments.receipt"), p.receiptNo || "—"],
-    [t("app.common.description"), p.description],
-    [t("app.payments.method"), p.isTest ? t("app.payments.testMethod") : p.mode === "offline" ? t("app.payments.offline") : "Razorpay"],
+    [t("app.common.description"), p.order?.itemName ? `${p.order.itemName} (${p.order.type})` : p.description],
+    ...((p.originalAmount != null && p.originalAmount > p.amount) || (p.discountAmount && p.discountAmount > 0)
+      ? [
+          ["Original Amount", formatINR(p.originalAmount ?? p.amount, { decimals: true })] as [string, React.ReactNode],
+          [`Discount${p.couponCode ? ` (${p.couponCode})` : ""}`, <span key="disc" className="text-emerald-600">-{formatINR(p.discountAmount || 0, { decimals: true })}</span>] as [string, React.ReactNode],
+        ]
+      : []),
+    ["Final Payable Amount", <span key="fin" className="font-bold text-primary">{formatINR(p.amount, { decimals: true })}</span>],
+    [t("app.payments.method"), methodLabel],
     [t("app.payments.createdOn"), formatDateTime(p.createdAt)],
     [t("app.payments.paidOn"), formatDateTime(p.paidAt)],
+    ...(p.status === "refunded" || (p.refundStatus && p.refundStatus !== "none")
+      ? [["Refund Status", `${(p.refundStatus || "processed").toUpperCase()}${p.refundedAt ? ` · ${formatDateTime(p.refundedAt)}` : ""}`] as [string, React.ReactNode]]
+      : []),
     ...(p.failureReason ? [[t("app.orders.reason"), p.failureReason] as [string, React.ReactNode]] : []),
   ] : [];
   return (

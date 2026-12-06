@@ -164,18 +164,18 @@ export const AiAssistantPage = ({ role: initialRole }: { role?: "farmer" | "work
       />
 
       <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as "chat" | "crop" | "market")} className="space-y-6">
-        <TabsList className="grid w-full grid-cols-3 max-w-md">
-          <TabsTrigger value="chat" className="gap-1.5 text-xs sm:text-sm">
-            <Bot className="h-4 w-4" />
-            <span>Farming Assistant</span>
+        <TabsList className="grid w-full grid-cols-3 max-w-md h-auto p-1">
+          <TabsTrigger value="chat" className="gap-1 px-1.5 sm:px-3 py-2 text-[11px] sm:text-sm truncate">
+            <Bot className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
+            <span className="truncate">Assistant</span>
           </TabsTrigger>
-          <TabsTrigger value="crop" className="gap-1.5 text-xs sm:text-sm">
-            <Sprout className="h-4 w-4" />
-            <span>Crop Suggest</span>
+          <TabsTrigger value="crop" className="gap-1 px-1.5 sm:px-3 py-2 text-[11px] sm:text-sm truncate">
+            <Sprout className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
+            <span className="truncate">Crop Suggest</span>
           </TabsTrigger>
-          <TabsTrigger value="market" className="gap-1.5 text-xs sm:text-sm">
-            <DollarSign className="h-4 w-4" />
-            <span>APMC Prices</span>
+          <TabsTrigger value="market" className="gap-1 px-1.5 sm:px-3 py-2 text-[11px] sm:text-sm truncate">
+            <DollarSign className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
+            <span className="truncate">APMC Prices</span>
           </TabsTrigger>
         </TabsList>
 

@@ -27,7 +27,14 @@ const setupSocket = (io) => {
 
   io.use(async (socket, next) => {
     try {
-      const token = socket.handshake.auth?.token;
+      let token = socket.handshake.auth?.token;
+      if (!token && socket.handshake.headers?.cookie) {
+        const match = socket.handshake.headers.cookie
+          .split(";")
+          .map((c) => c.trim())
+          .find((c) => c.startsWith("agrolink_token="));
+        if (match) token = decodeURIComponent(match.slice("agrolink_token=".length));
+      }
       if (!token) return next(new Error("No token provided"));
       const decoded = jwt.verify(token, process.env.JWT_SECRET);
       const user = await User.findById(decoded.id).select("-password");

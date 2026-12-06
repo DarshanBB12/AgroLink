@@ -168,28 +168,28 @@
     @apply line-clamp-2 min-h-[2.5rem] text-sm text-muted-foreground;
   }
   .agro-card-footer {
-    @apply mt-auto flex items-center justify-between gap-3 border-t border-border/60 p-4 pt-3;
+    @apply mt-auto flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 border-t border-border/60 p-4 pt-3;
   }
   .agro-price {
-    @apply text-lg font-bold text-primary;
+    @apply text-base sm:text-lg font-bold text-primary;
   }
   .agro-price-unit {
     @apply ml-1 text-xs font-normal text-muted-foreground;
   }
   .agro-stat {
-    @apply agro-card p-4 gap-1;
+    @apply agro-card p-3.5 sm:p-4 gap-1 min-w-0;
   }
   .agro-btn {
-    @apply h-9 min-w-[96px] rounded-lg px-4 text-sm font-medium;
+    @apply h-9 min-w-[84px] sm:min-w-[96px] rounded-lg px-3 sm:px-4 text-xs sm:text-sm font-medium;
   }
   .agro-grid {
     @apply grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4;
   }
   .agro-stat-grid {
-    @apply grid grid-cols-2 gap-4 lg:grid-cols-4;
+    @apply grid grid-cols-1 min-[390px]:grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4;
   }
   .agro-table-wrap {
-    @apply w-full overflow-x-auto rounded-xl border border-border bg-card;
+    @apply w-full max-w-full overflow-x-auto rounded-xl border border-border bg-card;
   }
 }
 

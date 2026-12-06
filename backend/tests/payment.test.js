@@ -201,11 +201,14 @@ describe("live mode (Razorpay, SDK mocked)", () => {
   test("valid signature + matching gateway payment => completed, order paid, idempotent on repeat", async () => {
     const { o, t, checkout } = await start(220);
     const paymentId = "pay_ok123";
-    payments[paymentId] = { id: paymentId, order_id: checkout.razorpayOrderId, amount: Math.round(o.totalPrice * 100), status: "captured" };
+    payments[paymentId] = { id: paymentId, order_id: checkout.razorpayOrderId, amount: Math.round(o.totalPrice * 100), status: "captured", method: "upi" };
     const body = { transactionId: t.id, razorpay_order_id: checkout.razorpayOrderId, razorpay_payment_id: paymentId, razorpay_signature: sign(checkout.razorpayOrderId, paymentId) };
     const res = await request(app).post("/api/payments/verify").set(farmer.auth).send(body);
     expect(res.status).toBe(200);
     expect(res.body.data.status).toBe("completed");
+    expect(res.body.data.paymentMethodDetail).toBe("upi");
+    expect(res.body.data.razorpayPaymentId).toBe(paymentId);
+    expect(res.body.data.orderId).toBe(o.id);
     expect(res.body.data.isTest).toBe(false);
     const order = (await request(app).get(`/api/orders/${o.id}`).set(farmer.auth)).body.data;
     expect(order.paymentStatus).toBe("paid");
@@ -267,6 +270,14 @@ describe("live mode (Razorpay, SDK mocked)", () => {
     expect(good.status).toBe(200);
     expect((await Transaction.findById(t.id)).status).toBe("completed");
     expect((await Order.findById(o.id)).paymentStatus).toBe("paid");
+
+    // refund.processed webhook updates status to refunded
+    const refundEvent = JSON.stringify({ event: "refund.processed", payload: { refund: { entity: { id: "rfnd_wh1", payment_id: "pay_wh1" } } } });
+    const goodRefund = await request(app).post("/api/payments/webhook").set("Content-Type", "application/json").set("x-razorpay-signature", crypto.createHmac("sha256", "whsec_test").update(refundEvent).digest("hex")).send(refundEvent);
+    expect(goodRefund.status).toBe(200);
+    expect((await Transaction.findById(t.id)).status).toBe("refunded");
+    expect((await Transaction.findById(t.id)).refundStatus).toBe("processed");
+    expect((await Order.findById(o.id)).paymentStatus).toBe("refunded");
   });
 
   test("admin: list/filter, refund, export", async () => {

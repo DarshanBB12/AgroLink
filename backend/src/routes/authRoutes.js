@@ -22,7 +22,7 @@ router.post("/login", authLimiter, loginValidation, validate, c.login);
 router.post("/logout", protect, c.logout);
 router.get("/me", protect, c.getMe);
 router.put("/profile", protect, c.updateProfile);
-router.put("/change-password", protect, changePasswordValidation, validate, c.changePassword);
+router.put("/change-password", authLimiter, protect, changePasswordValidation, validate, c.changePassword);
 router.put("/location", protect, c.updateLocation);
 router.delete("/location", protect, c.clearLocation);
 router.put("/settings", protect, c.updateSettings);

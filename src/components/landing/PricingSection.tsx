@@ -1,4 +1,5 @@
 import { CheckCircle2 } from "lucide-react";
+import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -105,7 +106,9 @@ const PricingSection = () => {
                   ))}
                 </div>
 
-                <Button className="mt-6" variant={plan.highlight ? "default" : "outline"}>{plan.cta}</Button>
+                <Button asChild className="mt-6" variant={plan.highlight ? "default" : "outline"}>
+                  <Link to="/signup">{plan.cta}</Link>
+                </Button>
               </CardContent>
             </Card>
           ))}

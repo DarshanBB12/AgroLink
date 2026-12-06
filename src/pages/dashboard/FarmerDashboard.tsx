@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { Calendar, CreditCard, Package, Search, Sprout, Tractor, Users, Leaf, Cloud, Bell, MapPin, Bot, Sparkles, Star, CalendarClock, ArrowRight, UserCheck } from "lucide-react";
+import { Calendar, CreditCard, Package, Search, Sprout, Tractor, Users, Leaf, Cloud, Bell, MapPin, Bot, Sparkles, Star, CalendarClock, ArrowRight, UserCheck, Tag } from "lucide-react";
 import DashboardLayout from "@/components/dashboard/DashboardLayout";
 import { LocationControl } from "@/components/common/LocationControl";
 import { EmptyState, ErrorState, GridSkeleton, PageHeader, StatCard, StatusBadge } from "@/components/common/StateViews";
@@ -21,6 +21,7 @@ const ACTIONS = [
   { to: "fertilizers", icon: Leaf, key: "fertilizers" },
   { to: "weather", icon: Cloud, key: "weather" },
   { to: "ai", icon: Bot, key: "ai" },
+  { to: "offers", icon: Tag, key: "offers" },
   { to: "search", icon: Search, key: "search" },
 ] as const;
 
@@ -61,12 +62,12 @@ const FarmerDashboard = () => {
           </div>
 
           {/* Quick Actions */}
-          <section className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
+          <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-9">
             {ACTIONS.map((a) => (
               <Link key={a.key} to={`/dashboard/farmer/${a.to}`} className="agro-card agro-card-interactive items-center gap-2 p-4 text-center">
                 <a.icon className="h-6 w-6 text-primary" />
                 <span className="text-sm font-medium">
-                  {a.key === "map" ? "GPS Map" : a.key === "ai" ? "AI Farming" : t(`app.dash.action.${a.key}`)}
+                  {a.key === "map" ? "GPS Map" : a.key === "ai" ? "AI Farming" : a.key === "offers" ? "Offers" : t(`app.dash.action.${a.key}`)}
                 </span>
               </Link>
             ))}

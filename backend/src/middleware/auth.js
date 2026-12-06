@@ -3,15 +3,26 @@ const User = require("../models/User");
 
 const normalizeRole = (role) => (role === "equipment" ? "equipment_owner" : role);
 
-// Verifies the Bearer token, loads the user fresh from MongoDB (so deactivated accounts and
-// password changes take effect immediately) and attaches it as req.user.
+const extractToken = (req) => {
+  const authHeader = req.headers.authorization || "";
+  if (authHeader.startsWith("Bearer ")) {
+    const t = authHeader.slice(7).trim();
+    if (t) return t;
+  }
+  if (req.cookies?.agrolink_token) {
+    return req.cookies.agrolink_token;
+  }
+  return null;
+};
+
+// Verifies the Bearer/cookie token, loads the user fresh from MongoDB (so deactivated accounts,
+// logout revocations, and password changes take effect immediately) and attaches it as req.user.
 const protect = async (req, res, next) => {
   try {
-    const authHeader = req.headers.authorization || "";
-    if (!authHeader.startsWith("Bearer ")) {
+    const token = extractToken(req);
+    if (!token) {
       return res.status(401).json({ success: false, message: "Not authorized - no token" });
     }
-    const token = authHeader.split(" ")[1];
     let decoded;
     try {
       decoded = jwt.verify(token, process.env.JWT_SECRET);

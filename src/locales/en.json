@@ -86,7 +86,8 @@
     "emi": "EMI / Loans",
     "search": "Search",
     "gpsMap": "GPS Map",
-    "aiAssistant": "AI Assistant"
+    "aiAssistant": "AI Assistant",
+    "offers": "Offers & Coupons"
   },
   "dashboard": {
     "changeLanguage": "Change Language"
@@ -631,7 +632,8 @@
         "seeds": "Buy seeds",
         "weather": "Weather",
         "workers": "Hire workers",
-        "ai": "AI Farming"
+        "ai": "AI Farming",
+        "offers": "Offers"
       },
       "activeJobs": "Active jobs",
       "activeRentals": "Active rentals",

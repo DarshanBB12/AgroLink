@@ -35,6 +35,11 @@ const BookingConfirmationPage = () => {
                 <p className="font-semibold text-foreground">{o.itemName}</p>
                 <p className="text-muted-foreground">{o.type === "seed" || o.type === "fertilizer" ? t("app.orders.qty", { n: o.quantity }) : `${formatDate(o.startDate)}${o.endDate && o.endDate !== o.startDate ? ` – ${formatDate(o.endDate)}` : ""}`}</p>
                 <div className="flex items-center gap-2"><StatusBadge status={o.status} /><StatusBadge status={o.paymentStatus} /></div>
+                {o.couponCode && (
+                  <p className="text-xs font-medium text-emerald-600">
+                    Coupon {o.couponCode} applied (-{formatINR(o.couponDiscount || 0, { decimals: true })})
+                  </p>
+                )}
                 <p className="text-xl font-bold text-primary">{formatINR(o.totalPrice, { decimals: true })}</p>
               </div>
               <div className="flex w-full flex-wrap justify-center gap-2">

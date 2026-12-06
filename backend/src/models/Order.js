@@ -77,6 +77,12 @@ const orderSchema = new mongoose.Schema(
     },
     itemName: { type: String, default: "" },
     discountPercent: { type: Number, default: 0, min: 0, max: 100 },
+    originalAmount: { type: Number, default: 0, min: 0 },
+    discountAmount: { type: Number, default: 0, min: 0 },
+    couponCode: { type: String, default: null },
+    couponDiscount: { type: Number, default: 0, min: 0 },
+    taxAmount: { type: Number, default: 0, min: 0 },
+    serviceCharge: { type: Number, default: 0, min: 0 },
     paymentStatus: {
       type: String,
       enum: ["unpaid", "paid", "refunded"],

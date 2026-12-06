@@ -1,6 +1,6 @@
 import { ReactNode, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { Bell, BarChart3, Bot, Calendar, Check, ChevronDown, Cloud, CreditCard, Globe, Home, Languages, Leaf, LogOut, MapPin, MessageCircle, Package, Sprout, Settings, Star, SunMedium, MoonStar, Tractor, Users, Wallet, User, Menu, X, Wifi, WifiOff, ShoppingBag, Phone, IndianRupee, Search } from "lucide-react";
+import { Bell, BarChart3, Bot, Calendar, Check, ChevronDown, Cloud, CreditCard, Globe, Home, Languages, Leaf, LogOut, MapPin, MessageCircle, Package, Sprout, Settings, Star, SunMedium, MoonStar, Tag, Tractor, Users, Wallet, User, Menu, X, Wifi, WifiOff, ShoppingBag, Phone, IndianRupee, Search } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useTheme } from "@/contexts/ThemeContext";
 import { LANGUAGES, useLanguage } from "@/contexts/LanguageContext";
@@ -40,6 +40,7 @@ const navKeyMap: Record<string, string> = {
   "EMI / Loans": "emi",
   Search: "search",
   "AI Assistant": "aiAssistant",
+  Offers: "offers",
 };
 
 const roleNavItems = {
@@ -53,6 +54,7 @@ const roleNavItems = {
     { icon: Package, label: "My Rentals", path: "/dashboard/farmer/rentals" },
     { icon: Users, label: "Workers", path: "/dashboard/farmer/workers" },
     { icon: Calendar, label: "Bookings", path: "/dashboard/farmer/bookings" },
+    { icon: Tag, label: "Offers", path: "/dashboard/farmer/offers" },
     { icon: CreditCard, label: "Payments", path: "/dashboard/farmer/payments" },
     { icon: IndianRupee, label: "EMI / Loans", path: "/dashboard/farmer/emi" },
     { icon: MessageCircle, label: "Chat", path: "/dashboard/farmer/chat" },
@@ -95,6 +97,7 @@ const roleNavItems = {
     { icon: Calendar, label: "Bookings", path: "/dashboard/admin/bookings" },
     { icon: BarChart3, label: "Analytics", path: "/dashboard/admin/analytics" },
     { icon: CreditCard, label: "Payments", path: "/dashboard/admin/payments" },
+    { icon: Tag, label: "Offers", path: "/dashboard/admin/offers" },
     { icon: IndianRupee, label: "EMI / Loans", path: "/dashboard/admin/emi" },
     { icon: Cloud, label: "Weather", path: "/dashboard/admin/weather" },
     { icon: Bot, label: "AI Assistant", path: "/dashboard/admin/ai" },
@@ -153,17 +156,25 @@ const DashboardLayout = ({ children, role }: DashboardLayoutProps) => {
 
   const sidebarContent = (
     <>
-      <div className="border-b border-sidebar-border px-6 py-5 flex items-center justify-between">
-        <Link to="/" className="flex items-center gap-2">
-          <Leaf className="h-6 w-6 text-sidebar-primary" />
-          <span className="text-lg font-bold text-sidebar-foreground">AgroLink</span>
+      <div className="border-b border-sidebar-border px-5 py-4 flex items-center justify-between">
+        <Link to="/" className="flex items-center gap-2 min-w-0">
+          <Leaf className="h-6 w-6 text-sidebar-primary shrink-0" />
+          <span className="text-lg font-bold text-sidebar-foreground truncate">AgroLink</span>
         </Link>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-2 shrink-0">
           {isConnected ? (
             <span title={t("app.layout.connected")}><Wifi className="h-3.5 w-3.5 text-emerald-500" aria-label={t("app.layout.connected")} /></span>
           ) : (
             <span title={t("app.layout.disconnected")}><WifiOff className="h-3.5 w-3.5 text-muted-foreground" aria-label={t("app.layout.disconnected")} /></span>
           )}
+          <button
+            type="button"
+            onClick={() => setMobileOpen(false)}
+            className="lg:hidden rounded-md p-1 text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground"
+            aria-label="Close menu"
+          >
+            <X className="h-5 w-5" />
+          </button>
         </div>
       </div>
       <ScrollArea className="flex-1 px-3 py-3">{navLinks}</ScrollArea>
@@ -210,18 +221,18 @@ const DashboardLayout = ({ children, role }: DashboardLayoutProps) => {
       {/* Main content */}
       <div className="flex flex-col flex-1 lg:ml-64">
         {/* Top bar */}
-        <header className="sticky top-0 z-20 border-b border-border bg-background/95 backdrop-blur-sm px-4 lg:px-6 py-3 flex items-center justify-between gap-4">
+        <header className="sticky top-0 z-20 border-b border-border bg-background/95 backdrop-blur-sm px-3 sm:px-4 lg:px-6 py-3 flex items-center justify-between gap-2 sm:gap-4">
           <button
-            className="lg:hidden text-foreground"
+            className="lg:hidden text-foreground p-1 -ml-1 shrink-0"
             onClick={() => setMobileOpen(true)}
             aria-label={t("app.layout.menu")}
           >
             <Menu className="h-5 w-5" />
           </button>
-          <h1 className="text-base font-semibold text-foreground capitalize">
+          <h1 className="text-sm sm:text-base font-semibold text-foreground capitalize truncate min-w-0">
             {t(`dashboardTitles.${role}`)}
           </h1>
-          <div className="flex items-center gap-2 ml-auto">
+          <div className="flex items-center gap-1 sm:gap-2 ml-auto shrink-0">
             <Popover>
               <PopoverTrigger asChild>
                 <button className="flex items-center gap-1.5 px-3 py-1.5 rounded-md hover:bg-muted transition-colors text-sm font-medium text-muted-foreground" title={t("dashboard.changeLanguage")}>

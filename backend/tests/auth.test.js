@@ -118,8 +118,15 @@ describe("login / session", () => {
     expect((await request(app).post("/api/auth/login").send({ email: u.email, password: PASSWORD })).status).toBe(403);
   });
 
-  test("logout endpoint succeeds", async () => {
+  test("logout endpoint succeeds and revokes the issued token", async () => {
     const u = await register("farmer");
-    expect((await request(app).post("/api/auth/logout").set(u.auth)).status).toBe(200);
+    const res = await request(app).post("/api/auth/logout").set(u.auth);
+    expect(res.status).toBe(200);
+    expect((await request(app).get("/api/auth/me").set(u.auth)).status).toBe(401);
+  });
+
+  test("NoSQL injection operators in query/body are neutralized", async () => {
+    const res = await request(app).post("/api/auth/login").send({ email: { $gt: "" }, password: PASSWORD });
+    expect(res.status).toBe(400);
   });
 });

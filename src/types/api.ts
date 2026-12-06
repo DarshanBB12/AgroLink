@@ -66,6 +66,12 @@ export interface Order {
   price: number;
   unit?: string;
   discountPercent: number;
+  originalAmount?: number;
+  discountAmount?: number;
+  couponCode?: string | null;
+  couponDiscount?: number;
+  taxAmount?: number;
+  serviceCharge?: number;
   totalPrice: number;
   quantity: number;
   duration: number;
@@ -91,19 +97,63 @@ export interface Txn {
   type: string;
   purpose: "order" | "emi" | "other";
   amount: number;
+  originalAmount?: number;
+  discountAmount?: number;
+  couponCode?: string | null;
   currency: string;
   status: "created" | "pending" | "completed" | "failed" | "cancelled" | "refunded";
   mode: "razorpay" | "test" | "offline";
   isTest: boolean;
+  paymentMethod?: string;
+  paymentMethodDetail?: string;
   description: string;
   relatedId: string | null;
+  orderId?: string | null;
   relatedModel: string | null;
+  razorpayOrderId?: string | null;
+  razorpayPaymentId?: string | null;
+  refundStatus?: "none" | "requested" | "processed" | "failed";
+  refundedAt?: string | null;
   failureReason: string;
   paidAt: string | null;
   createdAt: string;
   user?: { id: string; name: string; email: string; role: string } | null;
   payer?: { name: string; email?: string } | null;
-  order?: { itemName: string; type: string; quantity: number; duration: number; price: number; totalPrice: number; status: string } | null;
+  order?: {
+    itemName: string;
+    type: string;
+    quantity: number;
+    duration: number;
+    price: number;
+    originalAmount?: number;
+    discountAmount?: number;
+    couponCode?: string | null;
+    totalPrice: number;
+    status: string;
+  } | null;
+}
+
+export interface Offer {
+  id: string;
+  code: string;
+  title: string;
+  description: string;
+  discountType: "percent" | "fixed";
+  discountValue: number;
+  maxDiscountAmount: number | null;
+  minOrderAmount: number;
+  applicableTypes: string[];
+  applicableRoles: string[];
+  firstOrderOnly: boolean;
+  usageLimit: number | null;
+  perUserLimit: number;
+  usedCount: number;
+  startsAt: string | null;
+  expiresAt: string | null;
+  isActive: boolean;
+  badgeText: string;
+  eligibleForFirstOrder?: boolean;
+  createdAt: string;
 }
 
 export interface NotificationPrefs {

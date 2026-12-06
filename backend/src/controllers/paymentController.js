@@ -3,6 +3,7 @@ const Transaction = require("../models/Transaction");
 const Order = require("../models/Order");
 const Loan = require("../models/Loan");
 const User = require("../models/User");
+const AuditLog = require("../models/AuditLog");
 const ApiError = require("../utils/apiError");
 const asyncHandler = require("../utils/asyncHandler");
 const gateway = require("../services/paymentGateway");
@@ -22,14 +23,23 @@ const formatTxn = (t, extra = {}) => ({
   type: t.type,
   purpose: t.purpose,
   amount: t.amount,
+  originalAmount: t.originalAmount ?? t.amount,
+  discountAmount: t.discountAmount ?? 0,
+  couponCode: t.couponCode || null,
   currency: t.currency || "INR",
   status: t.status,
   mode: t.mode,
   isTest: t.mode === "test",
+  paymentMethod: t.paymentMethod || "online",
+  paymentMethodDetail: t.paymentMethodDetail || "",
   description: t.description,
   relatedId: t.relatedId ? String(t.relatedId) : null,
+  orderId: t.relatedModel === "Order" && t.relatedId ? String(t.relatedId) : null,
   relatedModel: t.relatedModel,
   razorpayOrderId: t.razorpayOrderId,
+  razorpayPaymentId: t.razorpayPaymentId || null,
+  refundStatus: t.refundStatus || (t.status === "refunded" ? "processed" : "none"),
+  refundedAt: t.refundedAt || null,
   failureReason: t.failureReason || "",
   paidAt: t.paidAt,
   createdAt: t.createdAt,
@@ -50,7 +60,7 @@ const config = asyncHandler(async (req, res) => {
 });
 
 // Create (or reuse) a gateway order for something the user must pay. Amount always comes from the database.
-const startPayment = async ({ user, purpose, amount, relatedId, relatedModel, description, meta }) => {
+const startPayment = async ({ user, purpose, amount, originalAmount, discountAmount, couponCode, relatedId, relatedModel, description, meta }) => {
   const mode = gateway.getMode();
   if (mode === "test" && !gateway.testModeAllowed()) {
     throw new ApiError(503, "Online payments are not configured. Please contact support.");
@@ -83,6 +93,9 @@ const startPayment = async ({ user, purpose, amount, relatedId, relatedModel, de
     type: purpose === "emi" ? "emi_payment" : "order_payment",
     purpose,
     amount,
+    originalAmount: originalAmount ?? amount,
+    discountAmount: discountAmount ?? 0,
+    couponCode: couponCode || null,
     status: "created",
     description,
     relatedId,
@@ -122,6 +135,9 @@ const createOrderPayment = asyncHandler(async (req, res) => {
     user: req.user,
     purpose: "order",
     amount: order.totalPrice,
+    originalAmount: order.originalAmount || order.totalPrice,
+    discountAmount: order.discountAmount || 0,
+    couponCode: order.couponCode || null,
     relatedId: order._id,
     relatedModel: "Order",
     description: `${order.itemName} (${order.type})`,
@@ -182,6 +198,7 @@ const verify = asyncHandler(async (req, res) => {
   }
 
   // Cross-check with the gateway so a valid signature for a different/short amount is still rejected.
+  let paymentMethodDetail = "";
   try {
     const rzPayment = await gateway.getClient().payments.fetch(paymentId);
     const okStatus = ["captured", "authorized"].includes(rzPayment.status);
@@ -189,13 +206,14 @@ const verify = asyncHandler(async (req, res) => {
       await Transaction.updateOne({ _id: txn._id, status: { $ne: "completed" } }, { $set: { status: "failed", failureReason: "Gateway payment did not match" } });
       throw new ApiError(400, "Payment details did not match. Payment not confirmed.");
     }
+    paymentMethodDetail = String(rzPayment.method || "").toLowerCase();
   } catch (error) {
     if (error instanceof ApiError) throw error;
     console.error("[payments] gateway fetch failed:", error?.error?.description || error.message);
     throw new ApiError(502, "Could not confirm the payment with the gateway. Please retry in a moment.");
   }
 
-  const done = await pay.markCompleted(txn._id, { razorpayPaymentId: paymentId, status: "completed" });
+  const done = await pay.markCompleted(txn._id, { razorpayPaymentId: paymentId, paymentMethodDetail, status: "completed" });
   const finalTxn = done || (await Transaction.findById(txn._id));
   if (done) await pay.finalizeSuccess(finalTxn);
   res.status(200).json({ success: true, message: "Payment confirmed", data: formatTxn(finalTxn) });
@@ -236,7 +254,7 @@ const reportFailure = asyncHandler(async (req, res) => {
   res.status(200).json({ success: true, message: `Payment ${status}`, data: formatTxn(updated) });
 });
 
-// Razorpay webhook (payment.captured): lets us confirm payments even if the browser closed before /verify.
+// Razorpay webhook: handles payment.captured, order.paid, payment.failed, and refund.processed.
 const webhook = asyncHandler(async (req, res) => {
   const signature = req.headers["x-razorpay-signature"];
   const raw = req.body; // Buffer (express.raw)
@@ -246,9 +264,33 @@ const webhook = asyncHandler(async (req, res) => {
     const entity = event.payload?.payment?.entity;
     const txn = entity && (await Transaction.findOne({ razorpayOrderId: entity.order_id, mode: "razorpay" }));
     if (txn && entity.amount === pay.toPaise(txn.amount)) {
-      const done = await pay.markCompleted(txn._id, { razorpayPaymentId: entity.id });
+      const done = await pay.markCompleted(txn._id, {
+        razorpayPaymentId: entity.id,
+        paymentMethodDetail: String(entity.method || "").toLowerCase(),
+      });
       if (done) await pay.finalizeSuccess(done);
       else if (txn.status === "completed") await pay.finalizeSuccess(txn);
+    }
+  } else if (event.event === "payment.failed") {
+    const entity = event.payload?.payment?.entity;
+    const txn = entity && (await Transaction.findOne({ razorpayOrderId: entity.order_id, mode: "razorpay" }));
+    if (txn && txn.status !== "completed" && txn.status !== "refunded") {
+      const reason = String(entity.error_description || entity.error_reason || "Payment failed at gateway").slice(0, 200);
+      await Transaction.updateOne({ _id: txn._id, status: { $ne: "completed" } }, { $set: { status: "failed", failureReason: reason } });
+      await notify(txn.userId, { type: "payment", title: "Payment failed", message: `${txn.description}: ${reason}`, severity: "warning", link: `/dashboard/farmer/payments/${txn._id}` });
+    }
+  } else if (event.event === "refund.processed") {
+    const refundEntity = event.payload?.refund?.entity;
+    const txn = refundEntity && (await Transaction.findOne({ razorpayPaymentId: refundEntity.payment_id, mode: "razorpay" }));
+    if (txn && txn.status === "completed") {
+      await Transaction.updateOne(
+        { _id: txn._id },
+        { $set: { status: "refunded", refundStatus: "processed", refundedAt: new Date(), razorpayRefundId: refundEntity.id || null } }
+      );
+      if (txn.purpose === "order" && txn.relatedId) {
+        await Order.updateOne({ _id: txn.relatedId }, { $set: { paymentStatus: "refunded" } });
+      }
+      await notify(txn.userId, { type: "payment", title: "Refund processed", message: `Refund for ${txn.description} has been processed.`, severity: "info", link: `/dashboard/farmer/payments/${txn._id}` });
     }
   }
   res.status(200).json({ success: true });
@@ -341,15 +383,24 @@ const invoice = asyncHandler(async (req, res) => {
 
   const money = (n) => `INR ${Number(n).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   doc.fontSize(22).fillColor("#166534").text("AgroLink", { continued: true }).fillColor("#111").fontSize(12).text("   Payment Receipt / Invoice", { align: "left" });
-  doc.moveDown(0.5).fontSize(10).fillColor("#555").text(`Receipt No: ${txn.receiptNo}`).text(`Transaction ID: ${txn.transactionRef}`).text(`Date: ${(txn.paidAt || txn.createdAt).toISOString().slice(0, 10)}`);
+  doc.moveDown(0.5).fontSize(10).fillColor("#555").text(`Receipt No: ${txn.receiptNo}`).text(`Transaction ID: ${txn.transactionRef}`);
+  if (txn.relatedModel === "Order" && txn.relatedId) doc.text(`Order ID: ${String(txn.relatedId)}`);
+  doc.text(`Date: ${(txn.paidAt || txn.createdAt).toISOString().slice(0, 10)}`);
   if (txn.mode === "test") doc.moveDown(0.5).fillColor("#b45309").fontSize(11).text("TEST PAYMENT - no real money was charged. This document is not a tax invoice.");
-  if (txn.razorpayPaymentId) doc.fillColor("#555").fontSize(10).text(`Gateway payment ID: ${txn.razorpayPaymentId}`);
+  if (txn.razorpayPaymentId) doc.fillColor("#555").fontSize(10).text(`Gateway Payment ID: ${txn.razorpayPaymentId}`);
+  const methodDisplay = txn.mode === "test" ? "Simulated Test Mode" : `Razorpay${txn.paymentMethodDetail ? ` (${txn.paymentMethodDetail.toUpperCase()})` : ""}`;
+  doc.fillColor("#555").fontSize(10).text(`Payment Method: ${methodDisplay}`);
   doc.moveDown().fillColor("#111").fontSize(12).text("Billed to", { underline: true }).fontSize(10).text(payer?.name || "-").text(payer?.email || "");
   doc.moveDown().fontSize(12).text("Details", { underline: true }).fontSize(10);
   doc.text(`Description: ${txn.description}`);
   if (order) {
     doc.text(`Item: ${order.itemName} (${order.type})`).text(`Unit price: ${money(order.price)}`).text(`${order.type === "fertilizer" || order.type === "seed" ? "Quantity" : "Duration"}: ${order.type === "fertilizer" || order.type === "seed" ? order.quantity : order.duration}`);
-    if (order.discountPercent) doc.text(`Discount: ${order.discountPercent}%`);
+  }
+  const orig = txn.originalAmount ?? order?.originalAmount ?? txn.amount;
+  const disc = txn.discountAmount ?? order?.discountAmount ?? 0;
+  if (orig > txn.amount || disc > 0) {
+    doc.text(`Original amount: ${money(orig)}`);
+    doc.text(`Discount${txn.couponCode ? ` (Coupon ${txn.couponCode})` : ""}: -${money(disc)}`);
   }
   doc.moveDown().fontSize(14).fillColor("#166534").text(`Total paid: ${money(txn.amount)}`);
   doc.moveDown(2).fontSize(8).fillColor("#888").text("Generated by AgroLink. This is a computer-generated document.");
@@ -378,12 +429,38 @@ const adminRefund = asyncHandler(async (req, res) => {
   const txn = await Transaction.findById(req.params.id);
   if (!txn) throw new ApiError(404, "Transaction not found");
   if (txn.status !== "completed") throw new ApiError(409, "Only completed payments can be marked refunded");
+
+  if (txn.mode === "razorpay" && txn.razorpayPaymentId && typeof gateway.getClient()?.payments?.refund === "function") {
+    try {
+      const rzRefund = await gateway.getClient().payments.refund(txn.razorpayPaymentId, {
+        amount: pay.toPaise(txn.amount),
+        notes: { reason: String(req.body.reason || "Refunded by admin").slice(0, 100) },
+      });
+      txn.razorpayRefundId = rzRefund.id || null;
+    } catch (error) {
+      console.error("[payments] razorpay refund error:", error?.error?.description || error.message);
+      throw new ApiError(502, "Razorpay gateway refund failed. Please verify in the Razorpay dashboard.");
+    }
+  }
+
   txn.status = "refunded";
+  txn.refundStatus = "processed";
+  txn.refundedAt = new Date();
   txn.failureReason = String(req.body.reason || "Refunded by admin").slice(0, 200);
   await txn.save();
   if (txn.purpose === "order" && txn.relatedId) await Order.updateOne({ _id: txn.relatedId }, { $set: { paymentStatus: "refunded" } });
+  await AuditLog.create({
+    action: "PAYMENT_REFUNDED",
+    actorId: req.user._id,
+    actorRole: req.user.role,
+    targetType: "transaction",
+    targetId: String(txn._id),
+    details: { transactionRef: txn.transactionRef, amount: txn.amount, mode: txn.mode, reason: txn.failureReason },
+    severity: "warning",
+    ipAddress: req.ip,
+  }).catch(() => {});
   await notify(txn.userId, { type: "payment", title: "Payment refunded", message: `${txn.description} was marked as refunded.${txn.mode === "razorpay" ? " The money is returned via the original payment method." : ""}`, severity: "info", link: `/dashboard/farmer/payments/${txn._id}` });
-  res.status(200).json({ success: true, message: "Marked as refunded. For live payments also issue the refund in the Razorpay dashboard.", data: formatTxn(txn) });
+  res.status(200).json({ success: true, message: "Refund processed.", data: formatTxn(txn) });
 });
 
 const adminExport = asyncHandler(async (req, res) => {

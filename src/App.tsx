@@ -36,6 +36,7 @@ import WeatherPage from "./pages/dashboard/WeatherPage";
 import GpsMapPage from "./pages/dashboard/GpsMapPage";
 import NotificationsPage from "./pages/dashboard/NotificationsPage";
 import FarmerSettingsPage from "./pages/dashboard/farmer/FarmerSettingsPage";
+import OffersPage from "./pages/dashboard/farmer/OffersPage";
 import AiAssistantPage from "./pages/dashboard/AiAssistantPage";
 
 import WorkerDashboard from "./pages/dashboard/WorkerDashboard";
@@ -61,6 +62,7 @@ import AdminWorkersPage from "./pages/dashboard/admin/AdminWorkersPage";
 import AdminBookingsPage from "./pages/dashboard/admin/AdminBookingsPage";
 import AdminAnalyticsPage from "./pages/dashboard/admin/AdminAnalyticsPage";
 import AdminPaymentsPage from "./pages/dashboard/admin/AdminPaymentsPage";
+import AdminOffersPage from "./pages/dashboard/admin/AdminOffersPage";
 import AdminEMIPage from "./pages/dashboard/admin/AdminEMIPage";
 import AdminNotificationsPage from "./pages/dashboard/admin/AdminNotificationsPage";
 import AdminSettingsPage from "./pages/dashboard/admin/AdminSettingsPage";
@@ -125,6 +127,7 @@ const App = () => (
                         <Route path="/dashboard/farmer/emi" element={guard(["farmer"], <EMIPage />)} />
                         <Route path="/dashboard/farmer/payments" element={guard(["farmer"], <PaymentsPage />)} />
                         <Route path="/dashboard/farmer/payments/:id" element={guard(["farmer"], <TransactionDetailPage />)} />
+                        <Route path="/dashboard/farmer/offers" element={guard(["farmer"], <OffersPage />)} />
                         <Route path="/dashboard/farmer/chat" element={guard(["farmer"], <ChatPage />)} />
                         <Route path="/dashboard/farmer/weather" element={guard(["farmer"], <WeatherPage />)} />
                         <Route path="/dashboard/farmer/ai" element={guard(["farmer"], <AiAssistantPage role="farmer" />)} />
@@ -161,6 +164,7 @@ const App = () => (
                         <Route path="/dashboard/admin/bookings" element={guard(["admin"], <AdminBookingsPage />)} />
                         <Route path="/dashboard/admin/analytics" element={guard(["admin"], <AdminAnalyticsPage />)} />
                         <Route path="/dashboard/admin/payments" element={guard(["admin"], <AdminPaymentsPage />)} />
+                        <Route path="/dashboard/admin/offers" element={guard(["admin"], <AdminOffersPage />)} />
                         <Route path="/dashboard/admin/emi" element={guard(["admin"], <AdminEMIPage />)} />
                         <Route path="/dashboard/admin/notifications" element={guard(["admin"], <AdminNotificationsPage />)} />
                         <Route path="/dashboard/admin/settings" element={guard(["admin"], <AdminSettingsPage />)} />

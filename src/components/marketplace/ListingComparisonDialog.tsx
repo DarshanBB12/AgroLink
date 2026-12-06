@@ -29,7 +29,7 @@ export const ListingComparisonDialog = ({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-4xl max-h-[85vh] overflow-y-auto p-6">
+      <DialogContent className="w-[95vw] max-w-4xl max-h-[85vh] overflow-y-auto p-4 sm:p-6">
         <DialogHeader className="mb-4">
           <DialogTitle className="text-xl font-bold flex items-center justify-between">
             <span>Compare Listings ({listings.length}/3)</span>

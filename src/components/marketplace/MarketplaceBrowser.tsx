@@ -1,7 +1,9 @@
 import { useState, useMemo } from "react";
-import { Heart, History, Scale, SearchX, Trash2, X } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
+import { Heart, History, Scale, SearchX, Tag, X } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { EmptyState, ErrorState, GridSkeleton, PageHeader } from "@/components/common/StateViews";
 import { PaginationBar } from "@/components/common/PaginationBar";
 import { LocationControl } from "@/components/common/LocationControl";
@@ -10,6 +12,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useMarketplaceSearch } from "@/hooks/useMarketplaceSearch";
 import { useMarketplaceEnhancements } from "@/hooks/useMarketplaceEnhancements";
+import { getActiveOffers } from "@/services/offers";
 import { FilterBar } from "./FilterBar";
 import { ListingCard } from "./ListingCard";
 import { ListingDialog } from "./ListingDialog";
@@ -47,6 +50,13 @@ export const MarketplaceBrowser = ({ type: fixedType, title, subtitle }: Props) 
   const result = query.data;
   const loading = query.isFetching;
 
+  const offersQuery = useQuery({
+    queryKey: ["offers", "banner", type],
+    queryFn: () => getActiveOffers(type === "all" ? undefined : type),
+    enabled: Boolean(isFarmer),
+    retry: false,
+  });
+
   const actionLabelFor = (l: Listing) => (l.type === "worker" ? t("app.booking.hire") : l.type === "equipment" ? t("app.booking.rent") : t("app.booking.buyNow"));
 
   const handleOpenListing = (l: Listing) => {
@@ -79,6 +89,31 @@ export const MarketplaceBrowser = ({ type: fixedType, title, subtitle }: Props) 
       />
 
       <div className="space-y-4">
+        {isFarmer && offersQuery.data && offersQuery.data.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <Tag className="h-4 w-4 text-emerald-600 shrink-0" />
+              <span className="font-semibold text-foreground">Active Offers:</span>
+              {offersQuery.data.slice(0, 3).map((o) => (
+                <button
+                  key={o.id}
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(o.code).catch(() => {});
+                    toast.success(`Copied ${o.code}: ${o.title}`);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-dashed border-emerald-600/50 bg-background px-2 py-0.5 font-mono font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50"
+                  title={o.description}
+                >
+                  {o.code} ({o.discountType === "percent" ? `${o.discountValue}%` : `₹${o.discountValue}`} OFF)
+                </button>
+              ))}
+            </div>
+            <Link to="/dashboard/farmer/offers" className="font-semibold text-primary hover:underline shrink-0">
+              View All Offers →
+            </Link>
+          </div>
+        )}
         <SearchBar value={filters.q || ""} onChange={(q) => setFilters({ q })} loading={loading} />
         <FilterBar type={type} filters={filters} onChange={setFilters} onReset={reset} hasOrigin={Boolean(origin)} activeCount={activeCount} />
 

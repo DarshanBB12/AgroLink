@@ -42,6 +42,10 @@ const transactionSchema = new mongoose.Schema(
       enum: ["bank_transfer", "check", "cash", "online", "razorpay", "stripe", "wallet"],
       default: "online",
     },
+    paymentMethodDetail: { type: String, default: "" }, // e.g., upi, card, netbanking, wallet
+    originalAmount: { type: Number, default: null, min: 0 },
+    discountAmount: { type: Number, default: 0, min: 0 },
+    couponCode: { type: String, default: null },
     purpose: { type: String, enum: ["order", "emi", "other"], default: "order" },
     currency: { type: String, default: "INR" },
     // "razorpay" = real gateway, verified server-side by HMAC signature.
@@ -51,6 +55,9 @@ const transactionSchema = new mongoose.Schema(
     receiptNo: { type: String, default: null },
     razorpayOrderId: { type: String, default: null, index: true },
     razorpayPaymentId: { type: String, default: null },
+    refundStatus: { type: String, enum: ["none", "requested", "processed", "failed"], default: "none" },
+    refundedAt: { type: Date, default: null },
+    razorpayRefundId: { type: String, default: null },
     failureReason: { type: String, default: "" },
     paidAt: { type: Date, default: null },
     meta: { type: mongoose.Schema.Types.Mixed, default: {} },

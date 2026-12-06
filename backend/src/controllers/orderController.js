@@ -6,6 +6,7 @@ const ApiError = require("../utils/apiError");
 const asyncHandler = require("../utils/asyncHandler");
 const settings = require("../services/settingsService");
 const svc = require("../services/orderService");
+const offerSvc = require("../services/offerService");
 const { notify, roleLink } = require("../utils/notify");
 const { canHireWorker } = require("../utils/planGuards");
 const { parseDay, todayUTC, inclusiveDays } = require("../utils/dates");
@@ -44,6 +45,12 @@ const formatOrder = (o, viewer) => {
     price: o.price,
     unit: o.pricing?.unit,
     discountPercent: o.discountPercent || 0,
+    originalAmount: o.originalAmount || o.totalPrice,
+    discountAmount: o.discountAmount || 0,
+    couponCode: o.couponCode || null,
+    couponDiscount: o.couponDiscount || 0,
+    taxAmount: o.taxAmount || 0,
+    serviceCharge: o.serviceCharge || 0,
     totalPrice: o.totalPrice,
     quantity: o.quantity,
     duration: o.duration,
@@ -123,10 +130,29 @@ const createOrder = asyncHandler(async (req, res) => {
     if (duplicate) throw new ApiError(409, "You already have a pending request for these dates");
   }
 
-  // Price is always computed on the server from the stored listing price.
+  // Price is always computed on the server from the stored listing price + optional verified coupon.
   const multiplier = isProduct ? quantity : duration;
   const discountPercent = target.discount || 0;
-  const totalPrice = svc.round2(target.unitPrice * multiplier * (1 - discountPercent / 100));
+  const originalAmount = svc.round2(target.unitPrice * multiplier);
+  const afterItemDiscount = svc.round2(originalAmount * (1 - discountPercent / 100));
+
+  let appliedOffer = null;
+  let couponCode = null;
+  let couponDiscount = 0;
+  if (req.body.couponCode && String(req.body.couponCode).trim()) {
+    const evaluated = await offerSvc.evaluateOffer({
+      code: req.body.couponCode,
+      user: req.user,
+      orderType: type,
+      subtotal: afterItemDiscount,
+    });
+    appliedOffer = evaluated.offer;
+    couponCode = evaluated.code;
+    couponDiscount = evaluated.discountAmount;
+  }
+
+  const totalPrice = Math.max(0, svc.round2(afterItemDiscount - couponDiscount));
+  const discountAmount = svc.round2(originalAmount - totalPrice);
 
   if (isProduct && !(await svc.reserveStock(type, target.doc._id, quantity))) {
     throw new ApiError(409, "Not enough stock available");
@@ -154,6 +180,10 @@ const createOrder = asyncHandler(async (req, res) => {
       price: target.unitPrice,
       pricing: { amount: target.unitPrice, unit: target.unit },
       discountPercent,
+      originalAmount,
+      discountAmount,
+      couponCode,
+      couponDiscount,
       quantity,
       duration,
       startDate: startDate || new Date(),
@@ -164,6 +194,9 @@ const createOrder = asyncHandler(async (req, res) => {
       notes,
       location: target.location || "",
     });
+    if (appliedOffer) {
+      await offerSvc.consumeOffer(appliedOffer._id, req.user._id);
+    }
   } catch (error) {
     if (isProduct) await svc.releaseStock({ type, itemId: target.doc._id, quantity });
     throw error;
@@ -281,10 +314,18 @@ const updateOrderStatus = asyncHandler(async (req, res) => {
   if ((next === "cancelled" || next === "rejected") && req.body.reason) order.cancelReason = String(req.body.reason).slice(0, 300);
   if (next === "cancelled" && order.paymentStatus === "paid" && isAdmin) {
     order.paymentStatus = "refunded";
-    if (order.paymentId) await Transaction.updateOne({ _id: order.paymentId }, { $set: { status: "refunded" } });
+    if (order.paymentId) {
+      await Transaction.updateOne(
+        { _id: order.paymentId },
+        { $set: { status: "refunded", refundStatus: "processed", refundedAt: new Date() } }
+      );
+    }
   }
   await order.save();
-  if ((next === "cancelled" || next === "rejected") && wasLive) await svc.releaseStock(order);
+  if ((next === "cancelled" || next === "rejected") && wasLive) {
+    await svc.releaseStock(order);
+    if (order.couponCode) await offerSvc.releaseOffer(order.couponCode, order.farmerId);
+  }
 
   const verbs = { approved: "approved", rejected: "rejected", completed: "marked as completed", cancelled: "cancelled" };
   const actor = isFarmer ? order.providerId : order.farmerId;

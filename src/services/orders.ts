@@ -10,6 +10,7 @@ export interface CreateOrderInput {
   startDate?: string;
   endDate?: string;
   notes?: string;
+  couponCode?: string;
 }
 
 export const createOrder = (input: CreateOrderInput) => unwrap<Order>(api.post("/orders", input));

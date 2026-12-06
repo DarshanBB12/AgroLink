@@ -47,7 +47,9 @@ const RentalDetailPage = () => {
                 {o.provider.phone && <Row k={t("app.orders.phone")} v={<a className="text-primary hover:underline" href={`tel:${o.provider.phone}`}>{o.provider.phone}</a>} />}
                 {isProduct ? <Row k={t("app.orders.quantity")} v={o.quantity} /> : <><Row k={t("app.orders.start")} v={formatDate(o.startDate)} /><Row k={t("app.orders.end")} v={formatDate(o.endDate)} /><Row k={t("app.orders.duration")} v={o.unit === "hour" ? `${o.duration} h` : t("app.orders.days", { n: o.duration })} /></>}
                 <Row k={t("app.orders.unitPrice")} v={formatINR(o.price)} />
+                {o.originalAmount != null && o.originalAmount > o.totalPrice && <Row k="Original Amount" v={formatINR(o.originalAmount, { decimals: true })} />}
                 {o.discountPercent > 0 && <Row k={t("app.orders.discount")} v={`${o.discountPercent}%`} />}
+                {o.couponCode && <Row k={`Coupon (${o.couponCode})`} v={<span className="text-emerald-600">-{formatINR(o.couponDiscount || 0, { decimals: true })}</span>} />}
                 <Row k={t("app.orders.total")} v={<span className="text-lg font-bold text-primary">{formatINR(o.totalPrice, { decimals: true })}</span>} />
                 <Row k={t("app.orders.placedOn")} v={formatDateTime(o.createdAt)} />
                 {o.notes && <Row k={t("app.booking.notes")} v={o.notes} />}
