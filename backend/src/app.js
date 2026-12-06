@@ -94,6 +94,7 @@ const createApp = () => {
   app.use("/api/analytics", require("./routes/analyticsRoutes"));
   app.use("/api/emi", require("./routes/emiRoutes"));
   app.use("/api/ai", require("./routes/aiRoutes"));
+  app.use("/api/assistant", sensitiveLimiter, require("./routes/assistantRoutes"));
 
   app.use(notFound);
   app.use(errorHandler);

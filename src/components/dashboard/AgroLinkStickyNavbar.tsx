@@ -74,7 +74,7 @@ const AgroLinkStickyNavbar = ({ role, onLogout }: AgroLinkStickyNavbarProps) => 
   return (
     <header
       className={cn(
-        "fixed top-0 left-0 w-full z-[70] border-b border-gray-200/50 bg-white/80 backdrop-blur-md transition-all duration-300",
+        "sticky top-0 left-0 w-full z-30 border-b border-gray-200/50 bg-white/80 backdrop-blur-md transition-all duration-300",
         scrolled ? "shadow-md" : "shadow-none",
       )}
     >

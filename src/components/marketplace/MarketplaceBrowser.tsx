@@ -180,7 +180,15 @@ export const MarketplaceBrowser = ({ type: fixedType, title, subtitle }: Props) 
           </div>
         )}
         {!showFavoritesOnly && (
-          <PaginationBar pagination={result?.pagination} onPage={(p) => { setPage(p); window.scrollTo({ top: 0, behavior: "smooth" }); }} />
+          <PaginationBar
+            pagination={result?.pagination}
+            onPage={(p) => {
+              setPage(p);
+              const scroller = document.getElementById("dashboard-scroll-container");
+              if (scroller) scroller.scrollTo({ top: 0, behavior: "smooth" });
+              else window.scrollTo({ top: 0, behavior: "smooth" });
+            }}
+          />
         )}
 
         {/* Recently Viewed Listings Carousel */}

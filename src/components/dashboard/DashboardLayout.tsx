@@ -7,8 +7,8 @@ import { LANGUAGES, useLanguage } from "@/contexts/LanguageContext";
 import { useNotifications } from "@/contexts/NotificationsContext";
 import { useSocket } from "@/contexts/SocketContext";
 import { NotificationDropdown } from "@/components/dashboard/NotificationDropdown";
+import { AgriSakhiWidget } from "@/components/assistant/AgriSakhiWidget";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { ScrollArea } from "@/components/ui/scroll-area";
 
 interface DashboardLayoutProps {
   children: ReactNode;
@@ -177,8 +177,8 @@ const DashboardLayout = ({ children, role }: DashboardLayoutProps) => {
           </button>
         </div>
       </div>
-      <ScrollArea className="flex-1 px-3 py-3">{navLinks}</ScrollArea>
-      <div className="border-t border-sidebar-border p-3">
+      <nav className="flex-1 min-h-0 overflow-y-auto px-3 py-3">{navLinks}</nav>
+      <div className="shrink-0 border-t border-sidebar-border p-3">
         <div className="flex items-center gap-3 rounded-lg px-3 py-2">
           <div className="w-8 h-8 overflow-hidden rounded-full bg-sidebar-primary/20 flex items-center justify-center text-sidebar-primary font-bold text-sm">
             {resolvedUserAvatar.startsWith("data:") || resolvedUserAvatar.startsWith("http") ? <img src={resolvedUserAvatar} alt={resolvedUserName} className="h-full w-full object-cover" /> : resolvedUserName.charAt(0).toUpperCase()}
@@ -202,26 +202,26 @@ const DashboardLayout = ({ children, role }: DashboardLayoutProps) => {
   );
 
   return (
-    <div className="min-h-screen bg-background flex">
-      {/* Desktop sidebar */}
-      <aside className="fixed top-0 left-0 z-30 hidden h-screen w-64 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground lg:flex">
+    <div className="h-dvh w-full overflow-hidden bg-background flex">
+      {/* Desktop sidebar: locked to full viewport height, never moves on page scroll */}
+      <aside className="hidden lg:flex h-full w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
         {sidebarContent}
       </aside>
 
-      {/* Mobile sidebar overlay */}
+      {/* Mobile sidebar drawer */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-40 lg:hidden">
+        <div className="fixed inset-0 z-50 lg:hidden">
           <div className="absolute inset-0 bg-black/50" onClick={() => setMobileOpen(false)} />
-          <aside className="absolute left-0 top-0 h-full w-64 flex flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
+          <aside className="relative z-10 h-full w-64 max-w-[85vw] flex flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground shadow-xl">
             {sidebarContent}
           </aside>
         </div>
       )}
 
-      {/* Main content */}
-      <div className="flex flex-col flex-1 lg:ml-64">
-        {/* Top bar */}
-        <header className="sticky top-0 z-20 border-b border-border bg-background/95 backdrop-blur-sm px-3 sm:px-4 lg:px-6 py-3 flex items-center justify-between gap-2 sm:gap-4">
+      {/* Main content column */}
+      <div className="flex flex-1 min-w-0 h-full flex-col overflow-hidden">
+        {/* Top bar: permanently pinned at the top of the main content area */}
+        <header className="shrink-0 z-30 border-b border-border bg-background/95 backdrop-blur-sm px-3 sm:px-4 lg:px-6 py-3 flex items-center justify-between gap-2 sm:gap-4">
           <button
             className="lg:hidden text-foreground p-1 -ml-1 shrink-0"
             onClick={() => setMobileOpen(true)}
@@ -252,9 +252,12 @@ const DashboardLayout = ({ children, role }: DashboardLayoutProps) => {
             <NotificationDropdown role={role} notificationsPath={notificationsPath} />
           </div>
         </header>
-        {/* Page content */}
-        <main className="min-w-0 flex-1 overflow-x-hidden p-4 lg:p-6">{children}</main>
+        {/* Independent vertical scroll container */}
+        <main id="dashboard-scroll-container" className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden p-4 lg:p-6">
+          {children}
+        </main>
       </div>
+      <AgriSakhiWidget />
     </div>
   );
 };

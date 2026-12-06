@@ -214,11 +214,15 @@ const clearLocation = asyncHandler(async (req, res) => {
 });
 
 const updateSettings = asyncHandler(async (req, res) => {
-  const { notifications, listingPreferences } = req.body;
+  const { notifications, listingPreferences, aiHistoryOptIn } = req.body;
   const set = {};
+  if (aiHistoryOptIn !== undefined) {
+    if (typeof aiHistoryOptIn !== "boolean") throw new ApiError(400, "aiHistoryOptIn must be true or false");
+    set["settings.aiHistoryOptIn"] = aiHistoryOptIn;
+  }
   if (notifications !== undefined) {
     if (typeof notifications !== "object" || notifications === null) throw new ApiError(400, "Invalid notification settings");
-    for (const key of ["booking", "payment", "message", "weather"]) {
+    for (const key of ["booking", "payment", "message", "weather", "sound", "desktop"]) {
       if (notifications[key] !== undefined) {
         if (typeof notifications[key] !== "boolean") throw new ApiError(400, `notifications.${key} must be true or false`);
         set[`settings.notifications.${key}`] = notifications[key];

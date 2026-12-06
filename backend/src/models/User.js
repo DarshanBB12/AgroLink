@@ -62,6 +62,7 @@ const userSchema = new mongoose.Schema(
         sound: { type: Boolean, default: true },
         desktop: { type: Boolean, default: false },
       },
+      aiHistoryOptIn: { type: Boolean, default: true },
       listingPreferences: {
         defaultPricingUnit: { type: String, enum: ["hour", "day"], default: "day" },
         autoAcceptRequests: { type: Boolean, default: false },

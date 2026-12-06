@@ -193,6 +193,6 @@
   }
 }
 
-/* Prevent accidental horizontal scrolling on small screens */
-html, body { overflow-x: hidden; }
+/* Prevent accidental horizontal scrolling without breaking sticky positioning */
+html, body { overflow-x: clip; }
 img { max-width: 100%; }

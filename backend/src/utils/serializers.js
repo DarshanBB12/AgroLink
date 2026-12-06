@@ -29,7 +29,10 @@ const serializeSelf = (user) => ({
       payment: user.settings?.notifications?.payment !== false,
       message: user.settings?.notifications?.message !== false,
       weather: user.settings?.notifications?.weather !== false,
+      ...(user.settings?.notifications?.sound === false ? { sound: false } : {}),
+      ...(user.settings?.notifications?.desktop === true ? { desktop: true } : {}),
     },
+    aiHistoryOptIn: user.settings?.aiHistoryOptIn !== false,
     listingPreferences: {
       defaultPricingUnit: user.settings?.listingPreferences?.defaultPricingUnit || "day",
       autoAcceptRequests: Boolean(user.settings?.listingPreferences?.autoAcceptRequests),
