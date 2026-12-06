@@ -62,7 +62,7 @@ const getProviderConfig = () => {
     return {
       configured: true,
       provider: "gemini",
-      model: cleanEnvVal(process.env.GEMINI_MODEL) || "gemini-2.5-flash",
+      model: cleanEnvVal(process.env.GEMINI_MODEL) || "gemini-3.5-flash-lite",
       apiKey: geminiKey,
     };
   }
@@ -204,16 +204,8 @@ const callWithTimeout = async (url, options, providerName) => {
   }
 };
 
-const callGemini = async (cfg, systemPrompt, history, message) => {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cfg.model)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
-  const contents = [
-    ...history.map((m) => ({
-      role: m.role === "assistant" ? "model" : "user",
-      parts: [{ text: m.text }],
-    })),
-    { role: "user", parts: [{ text: message }] },
-  ];
-
+const callGeminiModel = async (cfg, modelName, systemPrompt, contents) => {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
   const json = await callWithTimeout(
     url,
     {
@@ -222,21 +214,46 @@ const callGemini = async (cfg, systemPrompt, history, message) => {
       body: JSON.stringify({
         system_instruction: { parts: [{ text: systemPrompt }] },
         contents,
-        generationConfig: { temperature: 0.4, maxOutputTokens: 700 },
+        generationConfig: { temperature: 0.4, maxOutputTokens: 800 },
       }),
     },
     "Gemini"
   );
 
   const text = json?.candidates?.[0]?.content?.parts
-    ?.map((p) => p?.text || "")
+    ?.filter((p) => !p?.thought)
+    .map((p) => p?.text || "")
     .join("")
     .trim();
 
   if (!text) {
     throw new AiProviderError(502, "AI_EMPTY_RESPONSE", "AgriSakhi received an empty reply from the AI service. Please try rephrasing your question.");
   }
-  return text;
+  return { text, modelUsed: modelName };
+};
+
+const callGemini = async (cfg, systemPrompt, history, message) => {
+  const contents = [
+    ...history.map((m) => ({
+      role: m.role === "assistant" ? "model" : "user",
+      parts: [{ text: m.text }],
+    })),
+    { role: "user", parts: [{ text: message }] },
+  ];
+
+  const candidateModels = [...new Set([cfg.model, "gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-flash-latest"])];
+  let lastError = null;
+
+  for (const modelName of candidateModels) {
+    try {
+      return await callGeminiModel(cfg, modelName, systemPrompt, contents);
+    } catch (err) {
+      lastError = err;
+      const retryableGeminiModelErr = err instanceof AiProviderError && err.code === "AI_UNAVAILABLE";
+      if (!retryableGeminiModelErr) throw err;
+    }
+  }
+  throw lastError;
 };
 
 const callOpenAICompatible = async (cfg, systemPrompt, history, message) => {
@@ -313,8 +330,11 @@ const generateReply = async ({
   const cleanHistory = sanitizeHistory(history);
 
   let text = "";
+  let modelUsed = cfg.model;
   if (cfg.provider === "gemini") {
-    text = await callGemini(cfg, systemPrompt, cleanHistory, message);
+    const res = await callGemini(cfg, systemPrompt, cleanHistory, message);
+    text = res.text;
+    modelUsed = res.modelUsed;
   } else if (cfg.provider === "ollama") {
     text = await callOllama(cfg, systemPrompt, cleanHistory, message);
   } else {
@@ -324,7 +344,7 @@ const generateReply = async ({
   return {
     text,
     provider: cfg.provider,
-    model: cfg.model,
+    model: modelUsed,
     aiConfigured: true,
     suggestions: [],
   };
