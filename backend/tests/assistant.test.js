@@ -381,4 +381,50 @@ describe("AgriSakhi Real AI Assistant Integration", () => {
       global.fetch = originalFetch;
     }
   });
+
+  test("TEST 5 (STT backend fallback): POST /api/assistant/transcribe transcribes audio cleanly without storing raw audio", async () => {
+    delete process.env.GEMINI_API_KEY;
+    const dummyAudio = Buffer.alloc(180, 1).toString("base64");
+
+    const disconnected = await request(app)
+      .post("/api/assistant/transcribe")
+      .set(farmer1.auth)
+      .send({ audioBase64: dummyAudio, mimeType: "audio/webm", language: "kn" });
+    expect(disconnected.status).toBe(503);
+    expect(disconnected.body.code).toBe("AI_NOT_CONFIGURED");
+
+    const originalFetch = global.fetch;
+    process.env.GEMINI_API_KEY = "live_test_gemini_secret";
+    try {
+      global.fetch = jest.fn(async () => ({
+        ok: true,
+        json: async () => ({
+          candidates: [{ content: { parts: [{ text: "__NO_SPEECH__" }] } }],
+        }),
+      }));
+      const silentRes = await request(app)
+        .post("/api/assistant/transcribe")
+        .set(farmer1.auth)
+        .send({ audioBase64: dummyAudio, mimeType: "audio/webm", language: "kn" });
+      expect(silentRes.status).toBe(422);
+      expect(silentRes.body.code).toBe("NO_SPEECH");
+
+      global.fetch = jest.fn(async () => ({
+        ok: true,
+        json: async () => ({
+          candidates: [{ content: { parts: [{ text: "ನನಗೆ ಎರಡು ಎಕರೆ ಕೆಂಪು ಮಣ್ಣು ಇದೆ" }] } }],
+        }),
+      }));
+      const speechRes = await request(app)
+        .post("/api/assistant/transcribe")
+        .set(farmer1.auth)
+        .send({ audioBase64: dummyAudio, mimeType: "audio/webm", language: "kn" });
+      expect(speechRes.status).toBe(200);
+      expect(speechRes.body.data.transcript).toBe("ನನಗೆ ಎರಡು ಎಕರೆ ಕೆಂಪು ಮಣ್ಣು ಇದೆ");
+      expect(speechRes.body.data.provider).toBe("gemini");
+    } finally {
+      delete process.env.GEMINI_API_KEY;
+      global.fetch = originalFetch;
+    }
+  });
 });

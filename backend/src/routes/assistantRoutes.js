@@ -67,6 +67,17 @@ router.delete(
   c.deleteConversation
 );
 
+router.post(
+  "/transcribe",
+  [
+    body("audioBase64").isString().isLength({ min: 50, max: 950000 }).withMessage("Valid recorded audio is required"),
+    body("mimeType").optional().isString().isLength({ max: 80 }),
+    body("language").optional().isIn(SUPPORTED_LANGS),
+  ],
+  validate,
+  c.transcribe
+);
+
 router.get("/history", c.getHistory);
 router.delete("/history", c.clearHistory);
 router.put("/preferences", c.updatePreferences);

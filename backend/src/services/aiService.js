@@ -350,6 +350,115 @@ const generateReply = async ({
   };
 };
 
+const transcribeWithGemini = async (cfg, audioBase64, mimeType, language) => {
+  const langLabel = LANG_NAMES[language] || LANG_NAMES.en;
+  const cleanMime = String(mimeType || "audio/webm").split(";")[0].trim() || "audio/webm";
+  const candidateModels = [...new Set([cfg.model, "gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-flash-latest"])];
+  const prompt = `You are an accurate agricultural speech-to-text transcriber. Transcribe ONLY the exact spoken words. Expected language: ${langLabel} (or another Indian agricultural language if spoken). Output ONLY the plain spoken transcript with no timestamps, quotes, or commentary. If there is only silence, background noise, or no intelligible speech, output exactly: __NO_SPEECH__`;
+
+  let lastError = null;
+  for (const modelName of candidateModels) {
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
+      const json = await callWithTimeout(
+        url,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [
+              {
+                role: "user",
+                parts: [
+                  { inline_data: { mime_type: cleanMime, data: audioBase64 } },
+                  { text: prompt },
+                ],
+              },
+            ],
+            generationConfig: { temperature: 0, maxOutputTokens: 300 },
+          }),
+        },
+        "Gemini"
+      );
+
+      const text = json?.candidates?.[0]?.content?.parts
+        ?.filter((p) => !p?.thought)
+        .map((p) => p?.text || "")
+        .join("")
+        .trim();
+
+      if (!text || /^(__NO_SPEECH__|NO_SPEECH|\d{1,2}:\d{2}|\[?(silence|noise|inaudible)\]?)$/i.test(text)) {
+        throw new AiProviderError(422, "NO_SPEECH", "No speech detected. Please speak clearly into your microphone and try again.");
+      }
+      return { transcript: text, provider: "gemini", model: modelName };
+    } catch (err) {
+      lastError = err;
+      const retryable = err instanceof AiProviderError && err.code === "AI_UNAVAILABLE";
+      if (!retryable) throw err;
+    }
+  }
+  throw lastError;
+};
+
+const transcribeWithWhisperApi = async (cfg, audioBase64, mimeType, language) => {
+  const cleanMime = String(mimeType || "audio/webm").split(";")[0].trim() || "audio/webm";
+  const ext = cleanMime.includes("mp4") ? "m4a" : cleanMime.includes("ogg") ? "ogg" : cleanMime.includes("wav") ? "wav" : "webm";
+  const buf = Buffer.from(audioBase64, "base64");
+  const form = new FormData();
+  form.append("file", new Blob([buf], { type: cleanMime }), `voice.${ext}`);
+  form.append("model", cfg.provider === "groq" ? "whisper-large-v3-turbo" : "whisper-1");
+  if (LANG_NAMES[language]) form.append("language", language);
+
+  const json = await callWithTimeout(
+    `${cfg.baseUrl}/audio/transcriptions`,
+    {
+      method: "POST",
+      headers: { Authorization: `Bearer ${cfg.apiKey}` },
+      body: form,
+    },
+    cfg.provider
+  );
+
+  const text = String(json?.text || "").trim();
+  if (!text) {
+    throw new AiProviderError(422, "NO_SPEECH", "No speech detected. Please speak clearly into your microphone and try again.");
+  }
+  return { transcript: text, provider: cfg.provider, model: "whisper" };
+};
+
+const transcribeAudio = async ({ audioBase64, mimeType = "audio/webm", language = "en" }) => {
+  const cleanBase64 = String(audioBase64 || "").replace(/^data:[^;]+;base64,/, "").trim();
+  if (!cleanBase64 || cleanBase64.length < 100) {
+    throw new AiProviderError(400, "INVALID_AUDIO", "No audio data received. Please record your voice and try again.");
+  }
+  const cleanMime = String(mimeType || "audio/webm").split(";")[0].trim().toLowerCase();
+  if (!cleanMime.startsWith("audio/") && cleanMime !== "video/webm") {
+    throw new AiProviderError(400, "INVALID_AUDIO", "Unsupported audio format.");
+  }
+
+  const cfg = getProviderConfig();
+  if (!cfg.configured) {
+    throw new AiProviderError(
+      503,
+      "AI_NOT_CONFIGURED",
+      "Voice transcription AI is not configured yet. Please type your question or configure GEMINI_API_KEY / GROQ_API_KEY / OPENAI_API_KEY."
+    );
+  }
+
+  if (cfg.provider === "gemini") {
+    return transcribeWithGemini(cfg, cleanBase64, cleanMime, language);
+  }
+  if (cfg.provider === "groq" || cfg.provider === "openai") {
+    return transcribeWithWhisperApi(cfg, cleanBase64, cleanMime, language);
+  }
+
+  throw new AiProviderError(
+    503,
+    "STT_UNSUPPORTED_PROVIDER",
+    "The active AI provider does not support server audio transcription. Please use browser speech input or type your message."
+  );
+};
+
 module.exports = {
   AiProviderError,
   BASE_SYSTEM_INSTRUCTION,
@@ -357,4 +466,5 @@ module.exports = {
   getProviderConfig,
   buildSystemPrompt,
   generateReply,
+  transcribeAudio,
 };

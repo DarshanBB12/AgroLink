@@ -445,10 +445,22 @@ const smartSearch = asyncHandler(async (req, res) => {
   res.status(200).json({ success: true, data: result });
 });
 
+const transcribe = asyncHandler(async (req, res) => {
+  const reqLang = String(req.body.language || req.user.preferredLanguage || "en").toLowerCase();
+  const language = ALLOWED_LANGS.includes(reqLang) ? reqLang : "en";
+  const result = await aiSvc.transcribeAudio({
+    audioBase64: req.body.audioBase64,
+    mimeType: req.body.mimeType,
+    language,
+  });
+  res.status(200).json({ success: true, data: result });
+});
+
 module.exports = {
   status,
   chat,
   voice,
+  transcribe,
   listConversations,
   createConversation,
   getConversation,

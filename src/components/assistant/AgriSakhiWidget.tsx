@@ -238,8 +238,6 @@ export const AgriSakhiWidget = () => {
     window.addEventListener("pointercancel", onEnd);
   };
 
-  const voice = useVoiceAssistant(lang);
-
   useEffect(() => {
     const onOnline = () => setBrowserOnline(true);
     const onOffline = () => setBrowserOnline(false);
@@ -270,6 +268,8 @@ export const AgriSakhiWidget = () => {
     retry: 1,
     staleTime: 30_000,
   });
+
+  const voice = useVoiceAssistant(lang, statusQuery.data?.aiConfigured ?? true);
 
   const historyQuery = useQuery({
     queryKey: ["agrisakhi-history", activeConversationId],
@@ -1207,19 +1207,26 @@ export const AgriSakhiWidget = () => {
             <div ref={endRef} />
           </div>
 
-          {/* Voice Recording / Playback / Fallback Status Bar */}
-          {(voice.listening || voice.speakingId || voice.voiceError || voice.ttsNotice || !voice.speechRecognitionSupported) && (
+          {/* Voice Recording / Processing / Playback / Fallback Status Bar */}
+          {(voice.listening || voice.processingVoice || voice.speakingId || voice.voiceError || voice.ttsNotice || !voice.voiceInputSupported) && (
             <div className="shrink-0 border-t border-border bg-muted/40 px-3 py-1.5 text-[11px] space-y-0.5">
               {voice.listening ? (
                 <div className="flex items-center justify-between gap-2 text-emerald-700 dark:text-emerald-400 font-medium">
                   <p className="flex items-center gap-1.5 truncate">
                     <span className="h-2 w-2 shrink-0 rounded-full bg-red-500 animate-pulse" />
-                    <span className="truncate">Recording ({lang.toUpperCase()}): {voice.interimText || "Speak clearly..."}</span>
+                    <span className="truncate">
+                      Recording ({lang.toUpperCase()} · {voice.recordingSeconds}s): {voice.interimText || "Speak clearly, tap Stop when done..."}
+                    </span>
                   </p>
-                  <button type="button" onClick={voice.stopListening} className="shrink-0 underline">
-                    Stop
+                  <button type="button" onClick={voice.stopListening} className="shrink-0 font-semibold underline">
+                    Stop & Send
                   </button>
                 </div>
+              ) : voice.processingVoice ? (
+                <p className="flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400 font-medium">
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                  <span>Recognizing speech ({lang.toUpperCase()})...</span>
+                </p>
               ) : voice.speakingId ? (
                 <div className="flex items-center justify-between gap-2 text-emerald-700 dark:text-emerald-400 font-medium">
                   <span>Speaking answer aloud...</span>
@@ -1229,7 +1236,7 @@ export const AgriSakhiWidget = () => {
                 </div>
               ) : null}
               {voice.voiceError && <p className="text-amber-700 dark:text-amber-400">{voice.voiceError}</p>}
-              {!voice.speechRecognitionSupported && !voice.voiceError && (
+              {!voice.voiceInputSupported && !voice.voiceError && (
                 <p className="text-muted-foreground">Voice input unavailable in this browser — type your question below.</p>
               )}
               {voice.ttsNotice && !voice.voiceError && (
@@ -1251,12 +1258,18 @@ export const AgriSakhiWidget = () => {
               size="icon"
               variant={voice.listening ? "destructive" : "outline"}
               onClick={handleMicToggle}
-              disabled={!voice.speechRecognitionSupported || chatMutation.isPending}
+              disabled={!voice.voiceInputSupported || voice.processingVoice || chatMutation.isPending}
               aria-label={voice.listening ? "Stop voice input" : "Start voice input"}
-              title={voice.speechRecognitionSupported ? "Speak to AgriSakhi" : "Voice input unavailable in this browser"}
+              title={voice.voiceInputSupported ? "Speak to AgriSakhi" : "Voice input unavailable in this browser"}
               className={`h-9 w-9 shrink-0 rounded-full ${voice.listening ? "animate-pulse" : ""}`}
             >
-              {voice.listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4 text-emerald-600" />}
+              {voice.processingVoice ? (
+                <Loader2 className="h-4 w-4 animate-spin text-emerald-600" />
+              ) : voice.listening ? (
+                <MicOff className="h-4 w-4" />
+              ) : (
+                <Mic className="h-4 w-4 text-emerald-600" />
+              )}
             </Button>
 
             <Input
@@ -1266,13 +1279,13 @@ export const AgriSakhiWidget = () => {
               placeholder="Ask AgriSakhi in English / ಕನ್ನಡ / हिन्दी..."
               aria-label="Message AgriSakhi"
               className="h-9 flex-1 text-xs sm:text-sm"
-              disabled={chatMutation.isPending}
+              disabled={chatMutation.isPending || voice.processingVoice}
             />
 
             <Button
               type="submit"
               size="icon"
-              disabled={!input.trim() || chatMutation.isPending}
+              disabled={!input.trim() || chatMutation.isPending || voice.processingVoice}
               aria-label="Send message"
               className="h-9 w-9 shrink-0 rounded-full bg-emerald-600 hover:bg-emerald-700"
             >

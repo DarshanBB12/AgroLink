@@ -113,6 +113,12 @@ export const sendAssistantVoice = (payload: {
   locationText?: string;
 }) => unwrap<AssistantChatMessage>(api.post("/assistant/voice", payload));
 
+export const transcribeAssistantAudio = (payload: {
+  audioBase64: string;
+  mimeType: string;
+  language?: AssistantLang;
+}) => unwrap<{ transcript: string; provider: string; model: string }>(api.post("/assistant/transcribe", payload));
+
 export const listConversationsApi = async () => {
   const res = await api.get("/assistant/conversations");
   return res.data as { success: boolean; historyOptIn: boolean; data: AssistantConversation[] };
