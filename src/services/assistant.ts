@@ -2,16 +2,28 @@ import api from "@/lib/api";
 import { unwrap } from "./http";
 import type { Listing } from "@/types/api";
 
-export type AssistantLang = "en" | "kn" | "hi" | "te" | "ta" | "ml";
+export type AssistantLang = "en" | "kn" | "hi" | "te" | "ta";
 
 export interface AssistantStatus {
   online: boolean;
+  dbConnected?: boolean;
   assistantName: string;
   aiConfigured: boolean;
   provider: string;
-  model: string;
+  model: string | null;
   supportedLanguages: AssistantLang[];
   historyOptIn: boolean;
+}
+
+export interface AssistantConversation {
+  id: string;
+  title: string;
+  language: AssistantLang;
+  messageCount: number;
+  lastMessagePreview: string;
+  lastMessageAt: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface NearbyServiceItem {
@@ -54,17 +66,27 @@ export interface SmartSearchPayload {
 
 export interface AssistantChatMessage {
   id: string;
+  conversationId?: string | null;
+  conversationTitle?: string | null;
   role: "user" | "assistant";
   text: string;
   speechText?: string;
   language: AssistantLang;
   intent: "chat" | "voice" | "search" | "nearby";
   provider?: string;
+  model?: string | null;
   aiConfigured?: boolean;
   suggestions?: string[];
   searchResults?: SmartSearchPayload | null;
   nearbyResults?: NearbyPayload | null;
+  isError?: boolean;
+  errorCode?: string;
   createdAt: string;
+}
+
+export interface SessionHistoryTurn {
+  role: "user" | "assistant";
+  text: string;
 }
 
 export const getAssistantStatus = () => unwrap<AssistantStatus>(api.get("/assistant/status"));
@@ -72,6 +94,9 @@ export const getAssistantStatus = () => unwrap<AssistantStatus>(api.get("/assist
 export const sendAssistantChat = (payload: {
   message: string;
   language?: AssistantLang;
+  conversationId?: string | null;
+  newConversation?: boolean;
+  sessionHistory?: SessionHistoryTurn[];
   lat?: number;
   lng?: number;
   locationText?: string;
@@ -80,14 +105,46 @@ export const sendAssistantChat = (payload: {
 export const sendAssistantVoice = (payload: {
   transcript: string;
   language?: AssistantLang;
+  conversationId?: string | null;
+  newConversation?: boolean;
+  sessionHistory?: SessionHistoryTurn[];
   lat?: number;
   lng?: number;
   locationText?: string;
 }) => unwrap<AssistantChatMessage>(api.post("/assistant/voice", payload));
 
-export const getAssistantHistory = async () => {
-  const res = await api.get("/assistant/history");
-  return res.data as { success: boolean; historyOptIn: boolean; data: AssistantChatMessage[] };
+export const listConversationsApi = async () => {
+  const res = await api.get("/assistant/conversations");
+  return res.data as { success: boolean; historyOptIn: boolean; data: AssistantConversation[] };
+};
+
+export const createConversationApi = async (payload?: { title?: string; language?: AssistantLang }) => {
+  const res = await api.post("/assistant/conversations", payload || {});
+  return res.data as { success: boolean; historyOptIn: boolean; data: AssistantConversation | null };
+};
+
+export const getConversationApi = async (id: string) => {
+  const res = await api.get(`/assistant/conversations/${encodeURIComponent(id)}`);
+  return res.data as {
+    success: boolean;
+    historyOptIn: boolean;
+    data: { conversation: AssistantConversation | null; messages: AssistantChatMessage[] };
+  };
+};
+
+export const deleteConversationApi = (id: string) =>
+  unwrap<{ id: string; deletedMessages: number }>(api.delete(`/assistant/conversations/${encodeURIComponent(id)}`));
+
+export const getAssistantHistory = async (conversationId?: string | null) => {
+  const res = await api.get("/assistant/history", {
+    params: conversationId ? { conversationId } : undefined,
+  });
+  return res.data as {
+    success: boolean;
+    historyOptIn: boolean;
+    conversationId?: string | null;
+    data: AssistantChatMessage[];
+  };
 };
 
 export const clearAssistantHistory = () => unwrap<{ deletedCount: number }>(api.delete("/assistant/history"));

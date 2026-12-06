@@ -28,6 +28,7 @@ const errorHandler = (err, req, res, next) => {
   if (status >= 500) console.error("[error]", req.method, req.originalUrl, err);
   // Unexpected 5xx errors are masked; deliberate ApiErrors (e.g. 502 gateway problems) keep their user-safe message.
   const body = { success: false, message: status >= 500 && !err.isOperational ? "Server error" : message };
+  if (typeof err.code === "string" && err.isOperational) body.code = err.code;
   if (err.details) body.errors = err.details;
   return res.status(status).json(body);
 };

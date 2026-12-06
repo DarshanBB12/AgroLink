@@ -8,6 +8,12 @@ const assistantMessageSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
+    conversationId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "AssistantConversation",
+      index: true,
+      default: null,
+    },
     role: {
       type: String,
       enum: ["user", "assistant"],
@@ -40,12 +46,13 @@ const assistantMessageSchema = new mongoose.Schema(
     },
     provider: {
       type: String,
-      default: "extension-engine",
+      default: "gemini",
     },
   },
   { timestamps: true }
 );
 
+assistantMessageSchema.index({ userId: 1, conversationId: 1, createdAt: 1 });
 assistantMessageSchema.index({ userId: 1, createdAt: 1 });
 
 module.exports = mongoose.model("AssistantMessage", assistantMessageSchema);

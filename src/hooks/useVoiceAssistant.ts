@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AssistantLang } from "@/services/assistant";
 
 export const VOICE_LOCALE_MAP: Record<AssistantLang, string> = {
@@ -7,7 +7,14 @@ export const VOICE_LOCALE_MAP: Record<AssistantLang, string> = {
   hi: "hi-IN",
   te: "te-IN",
   ta: "ta-IN",
-  ml: "ml-IN",
+};
+
+const LANG_DISPLAY_NAMES: Record<AssistantLang, string> = {
+  en: "English",
+  kn: "Kannada",
+  hi: "Hindi",
+  te: "Telugu",
+  ta: "Tamil",
 };
 
 interface SpeechRecognitionAlternativeLike {
@@ -26,6 +33,7 @@ interface SpeechRecognitionLike {
   interimResults: boolean;
   continuous: boolean;
   maxAlternatives: number;
+  onstart: (() => void) | null;
   onresult: ((ev: SpeechRecognitionEventLike) => void) | null;
   onerror: ((ev: { error?: string }) => void) | null;
   onend: (() => void) | null;
@@ -52,14 +60,20 @@ export const useVoiceAssistant = (lang: AssistantLang) => {
   const [interimText, setInterimText] = useState("");
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const [lastSpoken, setLastSpoken] = useState<{ text: string; lang: AssistantLang; messageId: string } | null>(null);
   const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [voicesLoaded, setVoicesLoaded] = useState(false);
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
 
   useEffect(() => {
     if (!ttsSupported) return;
-    const loadVoices = () => setVoices(window.speechSynthesis.getVoices());
+    const loadVoices = () => {
+      const list = window.speechSynthesis.getVoices();
+      setVoices(list);
+      if (list.length > 0) setVoicesLoaded(true);
+    };
     loadVoices();
     window.speechSynthesis.addEventListener?.("voiceschanged", loadVoices);
     return () => {
@@ -75,48 +89,80 @@ export const useVoiceAssistant = (lang: AssistantLang) => {
     setSpeakingId(null);
   }, [ttsSupported]);
 
-  const pickBestVoice = useCallback(
-    (targetLang: AssistantLang): SpeechSynthesisVoice | null => {
-      if (!voices.length) return null;
+  const matchingVoicesForLang = useCallback(
+    (targetLang: AssistantLang): SpeechSynthesisVoice[] => {
+      if (!voices.length) return [];
       const bcp = VOICE_LOCALE_MAP[targetLang] || "en-IN";
       const short = bcp.split("-")[0];
-
       const exactMatches = voices.filter((v) => v.lang.toLowerCase() === bcp.toLowerCase());
-      const prefixMatches = exactMatches.length
-        ? exactMatches
-        : voices.filter((v) => v.lang.toLowerCase().startsWith(short));
-
-      const pool = prefixMatches.length ? prefixMatches : voices.filter((v) => v.lang.toLowerCase().startsWith("en"));
-      if (!pool.length) return null;
-
-      // Prefer friendly female-style / natural cloud voices when exposed by OS/browser
-      const femaleHint = /(female|woman|heera|kalpana|swara|sapna|veena|vani|lekha|shruti|pallavi|kanya|raveena|aditi|google|natural)/i;
-      return pool.find((v) => femaleHint.test(v.name)) || pool[0];
+      if (exactMatches.length) return exactMatches;
+      return voices.filter((v) => v.lang.toLowerCase().startsWith(short));
     },
     [voices]
+  );
+
+  const ttsLangSupported = useMemo(() => {
+    if (!ttsSupported) return false;
+    if (!voicesLoaded || voices.length === 0) return true;
+    return matchingVoicesForLang(lang).length > 0;
+  }, [ttsSupported, voicesLoaded, voices.length, matchingVoicesForLang, lang]);
+
+  const ttsNotice = useMemo(() => {
+    if (!ttsSupported) {
+      return "Text-to-speech playback is not supported in this browser; written replies are shown below.";
+    }
+    if (voicesLoaded && !ttsLangSupported) {
+      return `Natural voice playback for ${LANG_DISPLAY_NAMES[lang]} is not installed on this device; reading text on screen instead.`;
+    }
+    return null;
+  }, [ttsSupported, voicesLoaded, ttsLangSupported, lang]);
+
+  const pickBestVoice = useCallback(
+    (targetLang: AssistantLang): SpeechSynthesisVoice | null => {
+      const pool = matchingVoicesForLang(targetLang);
+      if (!pool.length) return null;
+      const femaleHint = /(female|woman|heera|kalpana|swara|sapna|veena|vani|lekha|shruti|pallavi|kanya|raveena|aditi|neerja|meera|google|natural)/i;
+      return pool.find((v) => femaleHint.test(v.name)) || pool[0];
+    },
+    [matchingVoicesForLang]
   );
 
   const speak = useCallback(
     (text: string, targetLang: AssistantLang, messageId: string) => {
       if (!ttsSupported || !text.trim()) return;
+      const chosen = pickBestVoice(targetLang);
+      if (voicesLoaded && !chosen) {
+        setVoiceError(`Voice playback is unavailable for ${LANG_DISPLAY_NAMES[targetLang]} on this device. Please read the text reply.`);
+        return;
+      }
+      setVoiceError(null);
       window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(text);
       const bcp = VOICE_LOCALE_MAP[targetLang] || "en-IN";
       utterance.lang = bcp;
-      const chosen = pickBestVoice(targetLang);
       if (chosen) utterance.voice = chosen;
       utterance.rate = 0.96;
-      utterance.pitch = 1.05;
+      utterance.pitch = 1.04;
+      setLastSpoken({ text, lang: targetLang, messageId });
       utterance.onstart = () => setSpeakingId(messageId);
       utterance.onend = () => setSpeakingId((cur) => (cur === messageId ? null : cur));
       utterance.onerror = () => setSpeakingId((cur) => (cur === messageId ? null : cur));
       window.speechSynthesis.speak(utterance);
     },
-    [ttsSupported, pickBestVoice]
+    [ttsSupported, pickBestVoice, voicesLoaded]
   );
 
+  const replayLast = useCallback(() => {
+    if (!lastSpoken) return;
+    speak(lastSpoken.text, lastSpoken.lang, lastSpoken.messageId);
+  }, [lastSpoken, speak]);
+
   const stopListening = useCallback(() => {
-    recognitionRef.current?.stop();
+    try {
+      recognitionRef.current?.stop();
+    } catch {
+      // Ignore stop errors if already ended
+    }
     setListening(false);
   }, []);
 
@@ -124,12 +170,11 @@ export const useVoiceAssistant = (lang: AssistantLang) => {
     (onFinalTranscript: (transcript: string) => void) => {
       const Ctor = getRecognitionCtor();
       if (!Ctor) {
-        setVoiceError("Voice input is not supported in this browser. Please type your question.");
+        setVoiceError("Speech recognition is unavailable in this browser. Please type your question below.");
         return;
       }
       setVoiceError(null);
       setInterimText("");
-      // Stop playback before recording so mic doesn't capture TTS
       stopSpeaking();
 
       const rec = new Ctor();
@@ -139,6 +184,10 @@ export const useVoiceAssistant = (lang: AssistantLang) => {
       rec.maxAlternatives = 1;
 
       let finalCaptured = "";
+
+      rec.onstart = () => {
+        setListening(true);
+      };
 
       rec.onresult = (event) => {
         let interim = "";
@@ -156,12 +205,20 @@ export const useVoiceAssistant = (lang: AssistantLang) => {
 
       rec.onerror = (ev) => {
         setListening(false);
-        if (ev.error === "not-allowed") {
-          setVoiceError("Microphone permission denied. Please allow microphone access or type your message.");
-        } else if (ev.error === "no-speech") {
+        setInterimText("");
+        const code = ev.error || "";
+        if (code === "not-allowed" || code === "service-not-allowed") {
+          setVoiceError("Microphone permission denied. Allow mic access in browser settings or type your message.");
+        } else if (code === "audio-capture") {
+          setVoiceError("No working microphone was detected. Please connect a mic or type your message.");
+        } else if (code === "language-not-supported") {
+          setVoiceError(`Voice recognition for ${LANG_DISPLAY_NAMES[lang]} is not supported here. Please type in ${LANG_DISPLAY_NAMES[lang]}.`);
+        } else if (code === "network") {
+          setVoiceError("Speech recognition requires an internet connection. Please check your connection or type below.");
+        } else if (code === "no-speech") {
           setVoiceError("No speech detected. Tap the microphone and speak clearly.");
-        } else if (ev.error !== "aborted") {
-          setVoiceError("Voice capture error. Please try again or type your message.");
+        } else if (code !== "aborted") {
+          setVoiceError("Speech recognition failed. Please try again or type your message.");
         }
       };
 
@@ -176,11 +233,11 @@ export const useVoiceAssistant = (lang: AssistantLang) => {
 
       recognitionRef.current = rec;
       try {
-        setListening(true);
+        // Trigger OS/browser microphone prompt only after user explicitly clicked the mic button.
         rec.start();
       } catch {
         setListening(false);
-        setVoiceError("Could not start microphone capture.");
+        setVoiceError("Could not start microphone capture. Please check mic permissions or type below.");
       }
     },
     [lang, stopSpeaking]
@@ -188,7 +245,11 @@ export const useVoiceAssistant = (lang: AssistantLang) => {
 
   useEffect(() => {
     return () => {
-      recognitionRef.current?.stop();
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // Ignore cleanup errors
+      }
       if (ttsSupported) window.speechSynthesis.cancel();
     };
   }, [ttsSupported]);
@@ -196,15 +257,19 @@ export const useVoiceAssistant = (lang: AssistantLang) => {
   return {
     speechRecognitionSupported,
     ttsSupported,
+    ttsLangSupported,
+    ttsNotice,
     listening,
     interimText,
     voiceError,
     speakingId,
+    canReplay: Boolean(lastSpoken),
     voiceEnabled,
     setVoiceEnabled,
     startListening,
     stopListening,
     speak,
     stopSpeaking,
+    replayLast,
   };
 };

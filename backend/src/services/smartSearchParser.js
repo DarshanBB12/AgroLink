@@ -1,4 +1,5 @@
 const { searchAll, searchType } = require("./marketplace");
+const { parseCoords } = require("../utils/geo");
 
 const NUMBER_WORDS = {
   equipment: ["tractor", "harvester", "tiller", "rotavator", "plough", "sprayer", "irrigation", "pump", "drone", "seeder", "machine", "equipment", "rent", "ಟ್ರ್ಯಾಕ್ಟರ್", "उपकरण", "यंत्र", "டிராக்டர்", "ట్రాక్టర్"],
@@ -9,7 +10,7 @@ const NUMBER_WORDS = {
 
 const FERTILIZER_TYPES = ["organic", "bio", "chemical", "compost"];
 
-const parseNaturalSearch = (rawQuery, user) => {
+const parseNaturalSearch = (rawQuery, user, locationOverride = {}) => {
   const original = String(rawQuery || "").trim();
   const q = original.toLowerCase();
 
@@ -35,7 +36,7 @@ const parseNaturalSearch = (rawQuery, user) => {
     maxPrice = Number(betweenMatch[2]);
   }
 
-  const available = /(available|tomorrow|today|free|now|ready)/i.test(q) ? "true" : undefined;
+  const available = /(available|tomorrow|today|free|now|ready|near my village|worker)/i.test(q) ? "true" : undefined;
 
   let fertilizerType;
   for (const ft of FERTILIZER_TYPES) {
@@ -48,7 +49,6 @@ const parseNaturalSearch = (rawQuery, user) => {
 
   const useNearby = /(near me|nearby|near my village|around me|closest|nearest|ಹತ್ತಿರ|पास|அருகில்|దగ్గర)/i.test(q);
 
-  // Extract meaningful search keywords (remove boilerplate filler words)
   const stopWords = new Set([
     "find", "show", "me", "a", "an", "the", "for", "rent", "to", "buy", "in", "on", "of",
     "near", "nearby", "my", "village", "suitable", "under", "below", "above", "between",
@@ -62,9 +62,7 @@ const parseNaturalSearch = (rawQuery, user) => {
     .split(/\s+/)
     .filter((tok) => tok && !stopWords.has(tok) && !/^\d+$/.test(tok));
 
-  // If the token is just the generic type word ("tractor" vs "equipment", "fertilizer", "workers"),
-  // keep specific product nouns like "tractor", "irrigation", "red soil" -> "red", while removing pure type nouns
-  const genericTypeNouns = new Set(["equipment", "equipments", "fertilizer", "fertilizers", "seed", "seeds", "worker", "workers", "labour", "labor"]);
+  const genericTypeNouns = new Set(["equipment", "equipments", "fertilizer", "fertilizers", "fertiliser", "fertilisers", "seed", "seeds", "worker", "workers", "labour", "labor"]);
   const keywordTokens = cleanedTokens.filter((tok) => !genericTypeNouns.has(tok));
   const searchKeyword = keywordTokens.join(" ").trim();
 
@@ -79,29 +77,40 @@ const parseNaturalSearch = (rawQuery, user) => {
     page: 1,
   };
 
-  if (useNearby && user?.geo?.coordinates?.length === 2) {
-    filters.lng = user.geo.coordinates[0];
-    filters.lat = user.geo.coordinates[1];
-    filters.radius = 50;
-    filters.sort = "distance";
+  if (useNearby) {
+    const reqCoords = parseCoords(locationOverride.lat, locationOverride.lng);
+    if (reqCoords) {
+      filters.lat = reqCoords.lat;
+      filters.lng = reqCoords.lng;
+      filters.radius = 50;
+      filters.sort = "distance";
+    } else if (user?.geo?.coordinates?.length === 2) {
+      filters.lng = user.geo.coordinates[0];
+      filters.lat = user.geo.coordinates[1];
+      filters.radius = 50;
+      filters.sort = "distance";
+    } else if (locationOverride.locationText || user?.location) {
+      filters.location = String(locationOverride.locationText || user.location).split(",")[0].trim();
+    }
   }
 
   return filters;
 };
 
-const runSmartMarketplaceSearch = async (queryText, user) => {
-  const filters = parseNaturalSearch(queryText, user);
+const runSmartMarketplaceSearch = async (queryText, user, locationOverride = {}) => {
+  const filters = parseNaturalSearch(queryText, user, locationOverride);
   let res;
   if (filters.type === "all") {
     res = await searchAll(filters);
   } else {
     res = await searchType(filters.type, filters);
-    // If specific keyword yielded 0 hits on a specific category (e.g. "soil" in seed description vs general),
-    // try broader category search without keyword if price/fertType filters exist
-    if (res.items.length === 0 && filters.q && (filters.maxPrice || filters.fertilizerType || filters.available)) {
-      const relaxed = { ...filters, q: undefined };
+    if (res.items.length === 0 && (filters.q || filters.location)) {
+      const relaxed = { ...filters, q: undefined, location: undefined };
       const retry = await searchType(filters.type, relaxed);
-      if (retry.items.length > 0) {
+      if (retry.items.length > 0 && !filters.q) {
+        res = retry;
+        filters.location = undefined;
+      } else if (retry.items.length > 0 && (filters.maxPrice || filters.fertilizerType || filters.available)) {
         res = retry;
         filters.q = undefined;
       }

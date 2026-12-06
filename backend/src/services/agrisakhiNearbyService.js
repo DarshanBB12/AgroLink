@@ -12,8 +12,10 @@ const haversineKm = (lat1, lng1, lat2, lng2) => {
   return Math.round(EARTH_RADIUS_KM * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)) * 10) / 10;
 };
 
-const mapsUrl = (lat, lng, label) =>
-  `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}${label ? `&destination_place_id=${encodeURIComponent(label)}` : ""}`;
+const mapsUrl = (lat, lng) =>
+  typeof lat === "number" && typeof lng === "number"
+    ? `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`
+    : null;
 
 const SERVICE_FILTERS = {
   fertilizer: ["agrarian", "farm", "garden_centre", "country_store"],
@@ -190,7 +192,7 @@ const searchGooglePlaces = async (lat, lng, radiusKm, serviceType) => {
         phone: null,
         lat: pLat,
         lng: pLng,
-        googleMapsUrl: mapsUrl(pLat, pLng, p.place_id),
+        googleMapsUrl: mapsUrl(pLat, pLng),
         source: "Google Places",
       };
     });

@@ -1,18 +1,23 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import axios from "axios";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  AlertCircle,
   Bot,
   Crosshair,
   ExternalLink,
   History,
   Loader2,
   MapPin,
+  MessageSquarePlus,
+  MessagesSquare,
   Mic,
   MicOff,
   Minimize2,
   Navigation,
   Phone,
+  RotateCcw,
   Send,
   Sparkles,
   Sprout,
@@ -33,9 +38,12 @@ import { getErrorMessage } from "@/lib/api";
 import { formatINR } from "@/lib/format";
 import {
   clearAssistantHistory,
+  deleteConversationApi,
   findNearbyServicesApi,
   getAssistantHistory,
   getAssistantStatus,
+  getConversationApi,
+  listConversationsApi,
   sendAssistantChat,
   sendAssistantVoice,
   updateAssistantPreferences,
@@ -52,21 +60,24 @@ const ASSISTANT_LANGUAGES: { code: AssistantLang; label: string }[] = [
 ];
 
 const WELCOME_MESSAGE =
-  "Namaskara! I'm AgriSakhi, your smart farming companion. Ask me anything about crops, fertilizers, irrigation, farming equipment or nearby agricultural services.";
+  "Namaskara! I'm AgriSakhi, your smart farming companion. Ask me anything about crops, soil, fertilizers, irrigation, equipment, workers, or nearby agricultural services.";
 
 const SUGGESTED_QUESTIONS = [
-  "Which crop should I grow?",
-  "How can I improve soil health?",
+  "Which crop is suitable for my land?",
+  "How can I improve soil fertility?",
   "Find fertilizer shops near me.",
   "Find a tractor for rent.",
-  "How do I control pests?",
-  "What is the best irrigation method?",
+  "Explain drip irrigation.",
+  "How can I control pests?",
 ];
 
 const NEARBY_CATEGORIES = [
   { key: "fertilizer", label: "Fertilizer Shops" },
   { key: "seed", label: "Seed Shops" },
-  { key: "tractor", label: "Tractor Rental" },
+  { key: "tractor", label: "Tractor Rentals" },
+  { key: "equipment", label: "Equipment Rentals" },
+  { key: "worker", label: "Agro Labour" },
+  { key: "irrigation", label: "Irrigation Suppliers" },
   { key: "veterinary", label: "Veterinary" },
   { key: "office", label: "Agri Offices / KVK" },
   { key: "soil_lab", label: "Soil Labs" },
@@ -83,13 +94,21 @@ export const AgriSakhiWidget = () => {
   const [lang, setLang] = useState<AssistantLang>((appLang as AssistantLang) || "en");
   const [input, setInput] = useState("");
   const [messages, setMessages] = useState<AssistantChatMessage[]>([]);
+  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+  const [isStartingNewChat, setIsStartingNewChat] = useState(false);
+  const [showConversations, setShowConversations] = useState(false);
   const [showNearMe, setShowNearMe] = useState(false);
   const [manualPlace, setManualPlace] = useState("");
+  const [inlinePlace, setInlinePlace] = useState("");
   const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(() =>
     user?.coordinates ? { lat: user.coordinates.lat, lng: user.coordinates.lng } : null
   );
   const [locating, setLocating] = useState(false);
   const [nearbyBusy, setNearbyBusy] = useState(false);
+  const [browserOnline, setBrowserOnline] = useState(() =>
+    typeof navigator === "undefined" ? true : navigator.onLine
+  );
+  const lastFailedPromptRef = useRef<{ text: string; viaVoice: boolean } | null>(null);
 
   const FAB_POS_KEY = "agrolink_agrisakhi_fab_pos";
   const clampFabPos = (x: number, y: number) => ({
@@ -222,6 +241,17 @@ export const AgriSakhiWidget = () => {
   const voice = useVoiceAssistant(lang);
 
   useEffect(() => {
+    const onOnline = () => setBrowserOnline(true);
+    const onOffline = () => setBrowserOnline(false);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, []);
+
+  useEffect(() => {
     if (["en", "kn", "hi", "te", "ta"].includes(appLang)) {
       setLang(appLang as AssistantLang);
     }
@@ -238,21 +268,32 @@ export const AgriSakhiWidget = () => {
     queryFn: getAssistantStatus,
     enabled: Boolean(isAuthenticated && open),
     retry: 1,
-    staleTime: 60_000,
+    staleTime: 30_000,
   });
 
   const historyQuery = useQuery({
-    queryKey: ["agrisakhi-history"],
-    queryFn: getAssistantHistory,
+    queryKey: ["agrisakhi-history", activeConversationId],
+    queryFn: () => getAssistantHistory(activeConversationId),
+    enabled: Boolean(isAuthenticated && open && !isStartingNewChat),
+    retry: false,
+  });
+
+  const conversationsQuery = useQuery({
+    queryKey: ["agrisakhi-conversations"],
+    queryFn: listConversationsApi,
     enabled: Boolean(isAuthenticated && open),
     retry: false,
   });
 
   useEffect(() => {
+    if (isStartingNewChat) return;
     if (historyQuery.data?.data) {
       setMessages(historyQuery.data.data);
+      if (historyQuery.data.conversationId && !activeConversationId) {
+        setActiveConversationId(historyQuery.data.conversationId);
+      }
     }
-  }, [historyQuery.data]);
+  }, [historyQuery.data, isStartingNewChat, activeConversationId]);
 
   useEffect(() => {
     if (open && !minimized) {
@@ -260,40 +301,135 @@ export const AgriSakhiWidget = () => {
     }
   }, [messages, open, minimized]);
 
-  const historyOptIn = statusQuery.data?.historyOptIn ?? historyQuery.data?.historyOptIn ?? user?.settings?.aiHistoryOptIn !== false;
+  const historyOptIn =
+    statusQuery.data?.historyOptIn ??
+    historyQuery.data?.historyOptIn ??
+    user?.settings?.aiHistoryOptIn !== false;
+
+  const formatAssistantError = (err: unknown): { message: string; code?: string } => {
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      return {
+        code: "OFFLINE",
+        message: "Internet connection unavailable. Please reconnect and tap Retry.",
+      };
+    }
+    if (axios.isAxiosError(err)) {
+      const status = err.response?.status;
+      const data = err.response?.data as { message?: string; code?: string } | undefined;
+      if (status === 401) {
+        return { code: "SESSION_EXPIRED", message: "Your session has expired. Please log in again." };
+      }
+      if (!err.response) {
+        return { code: "NETWORK_ERROR", message: "Unable to reach AgroLink server right now. Please try again." };
+      }
+      if (data?.message) {
+        return { code: data.code, message: data.message };
+      }
+    }
+    return {
+      code: "UNKNOWN",
+      message: getErrorMessage(err, "AgriSakhi could not respond right now. Please try again."),
+    };
+  };
 
   const chatMutation = useMutation({
-    mutationFn: async ({ text, viaVoice }: { text: string; viaVoice?: boolean }) => {
+    mutationFn: async ({
+      text,
+      viaVoice,
+      overrideCoords,
+      overrideLocationText,
+    }: {
+      text: string;
+      viaVoice?: boolean;
+      overrideCoords?: { lat: number; lng: number } | null;
+      overrideLocationText?: string;
+    }) => {
+      const useCoords = overrideCoords || coords;
+      const sessionHistory = !historyOptIn
+        ? messages
+            .filter((m) => !m.isError)
+            .slice(-10)
+            .map((m) => ({ role: m.role, text: m.text }))
+        : undefined;
+
       const payload = {
         language: lang,
-        lat: coords?.lat,
-        lng: coords?.lng,
-        locationText: manualPlace.trim() || undefined,
+        conversationId: isStartingNewChat ? undefined : activeConversationId,
+        newConversation: isStartingNewChat,
+        sessionHistory,
+        lat: useCoords?.lat,
+        lng: useCoords?.lng,
+        locationText: (overrideLocationText ?? manualPlace).trim() || undefined,
       };
       return viaVoice
         ? sendAssistantVoice({ transcript: text, ...payload })
         : sendAssistantChat({ message: text, ...payload });
     },
     onSuccess: (reply, vars) => {
-      setMessages((prev) => [...prev, reply]);
-      if (reply.nearbyResults?.needsLocation) {
-        setShowNearMe(true);
+      lastFailedPromptRef.current = null;
+      setIsStartingNewChat(false);
+      if (reply.conversationId) {
+        setActiveConversationId(reply.conversationId);
       }
+      setMessages((prev) => [...prev.filter((m) => !m.isError), reply]);
       if ((vars.viaVoice || voice.voiceEnabled) && voice.ttsSupported) {
         const spoken = reply.speechText || reply.text;
         voice.speak(spoken, reply.language || lang, reply.id);
       }
-      void qc.invalidateQueries({ queryKey: ["agrisakhi-history"] });
+      void qc.invalidateQueries({ queryKey: ["agrisakhi-conversations"] });
     },
-    onError: (e) => {
-      toast.error(getErrorMessage(e, "AgriSakhi could not respond right now."));
+    onError: (err, vars) => {
+      lastFailedPromptRef.current = { text: vars.text, viaVoice: Boolean(vars.viaVoice) };
+      const parsed = formatAssistantError(err);
+      const errBubble: AssistantChatMessage = {
+        id: `err-${Date.now()}`,
+        role: "assistant",
+        text: parsed.message,
+        language: lang,
+        intent: vars.viaVoice ? "voice" : "chat",
+        isError: true,
+        errorCode: parsed.code,
+        createdAt: new Date().toISOString(),
+      };
+      setMessages((prev) => [...prev, errBubble]);
+      toast.error(parsed.message);
     },
   });
 
   const handleSend = (overrideText?: string, viaVoice = false) => {
     const text = (overrideText ?? input).trim();
-    if (!text || chatMutation.isPending) return;
+    if (!text) {
+      toast.error("Please enter or speak a farming question.");
+      return;
+    }
+    if (chatMutation.isPending) return;
     if (!overrideText) setInput("");
+
+    if (!browserOnline) {
+      lastFailedPromptRef.current = { text, viaVoice };
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `local-${Date.now()}`,
+          role: "user",
+          text,
+          language: lang,
+          intent: viaVoice ? "voice" : "chat",
+          createdAt: new Date().toISOString(),
+        },
+        {
+          id: `err-${Date.now() + 1}`,
+          role: "assistant",
+          text: "No internet connection detected. Reconnect and tap Retry.",
+          language: lang,
+          intent: viaVoice ? "voice" : "chat",
+          isError: true,
+          errorCode: "OFFLINE",
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+      return;
+    }
 
     const userBubble: AssistantChatMessage = {
       id: `local-${Date.now()}`,
@@ -303,8 +439,55 @@ export const AgriSakhiWidget = () => {
       intent: viaVoice ? "voice" : "chat",
       createdAt: new Date().toISOString(),
     };
-    setMessages((prev) => [...prev, userBubble]);
+    setMessages((prev) => [...prev.filter((m) => !m.isError), userBubble]);
     chatMutation.mutate({ text, viaVoice });
+  };
+
+  const handleRetryLast = () => {
+    const failed = lastFailedPromptRef.current;
+    if (!failed || chatMutation.isPending) return;
+    setMessages((prev) => prev.filter((m) => !m.isError));
+    chatMutation.mutate({ text: failed.text, viaVoice: failed.viaVoice });
+  };
+
+  const handleNewConversation = () => {
+    voice.stopSpeaking();
+    setActiveConversationId(null);
+    setIsStartingNewChat(true);
+    setShowConversations(false);
+    setMessages([]);
+    lastFailedPromptRef.current = null;
+  };
+
+  const handleSelectConversation = async (id: string) => {
+    try {
+      voice.stopSpeaking();
+      const res = await getConversationApi(id);
+      setIsStartingNewChat(false);
+      setActiveConversationId(id);
+      setMessages(res.data.messages || []);
+      if (res.data.conversation?.language) {
+        setLang(res.data.conversation.language);
+      }
+      setShowConversations(false);
+    } catch (e) {
+      toast.error(getErrorMessage(e, "Could not load conversation."));
+    }
+  };
+
+  const handleDeleteConversation = async (id: string) => {
+    try {
+      await deleteConversationApi(id);
+      if (activeConversationId === id) {
+        setActiveConversationId(null);
+        setMessages([]);
+      }
+      void qc.invalidateQueries({ queryKey: ["agrisakhi-conversations"] });
+      void qc.invalidateQueries({ queryKey: ["agrisakhi-history"] });
+      toast.success("Conversation deleted");
+    } catch (e) {
+      toast.error(getErrorMessage(e));
+    }
   };
 
   const handleMicToggle = () => {
@@ -321,8 +504,11 @@ export const AgriSakhiWidget = () => {
     try {
       await clearAssistantHistory();
       setMessages([]);
+      setActiveConversationId(null);
+      setIsStartingNewChat(false);
       void qc.invalidateQueries({ queryKey: ["agrisakhi-history"] });
-      toast.success("AgriSakhi chat history cleared");
+      void qc.invalidateQueries({ queryKey: ["agrisakhi-conversations"] });
+      toast.success("AgriSakhi conversation history cleared");
     } catch (e) {
       toast.error(getErrorMessage(e));
     }
@@ -337,15 +523,16 @@ export const AgriSakhiWidget = () => {
       }
       void qc.invalidateQueries({ queryKey: ["agrisakhi-status"] });
       void qc.invalidateQueries({ queryKey: ["agrisakhi-history"] });
+      void qc.invalidateQueries({ queryKey: ["agrisakhi-conversations"] });
       toast.success(next ? "Chat history saving enabled" : "Chat history saving disabled");
     } catch (e) {
       toast.error(getErrorMessage(e));
     }
   };
 
-  const requestGpsLocation = () => {
+  const requestGpsLocation = (onResolved?: (nextCoords: { lat: number; lng: number }) => void) => {
     if (!navigator.geolocation) {
-      toast.error("GPS is unavailable in this browser. Enter your town or PIN code below.");
+      toast.error("GPS is unavailable in this browser. Enter your village, town, or PIN code.");
       return;
     }
     setLocating(true);
@@ -355,6 +542,7 @@ export const AgriSakhiWidget = () => {
         setCoords(next);
         setLocating(false);
         toast.success("Location detected for nearby search");
+        onResolved?.(next);
       },
       () => {
         setLocating(false);
@@ -364,17 +552,23 @@ export const AgriSakhiWidget = () => {
     );
   };
 
-  const runNearbyLookup = async (serviceType: string) => {
-    if (!coords && !manualPlace.trim() && !user?.coordinates) {
+  const runNearbyLookup = async (
+    serviceType: string,
+    overrideCoords?: { lat: number; lng: number } | null,
+    overridePlace?: string
+  ) => {
+    const useCoords = overrideCoords || coords;
+    const placeQuery = (overridePlace ?? manualPlace).trim();
+    if (!useCoords && !placeQuery && !user?.coordinates) {
       toast.error("Share GPS location or enter a village/town/PIN code first.");
       return;
     }
     setNearbyBusy(true);
     try {
       const res = await findNearbyServicesApi({
-        lat: coords?.lat,
-        lng: coords?.lng,
-        locationText: manualPlace.trim() || undefined,
+        lat: useCoords?.lat,
+        lng: useCoords?.lng,
+        locationText: placeQuery || undefined,
         serviceType,
         radiusKm: 20,
       });
@@ -383,10 +577,12 @@ export const AgriSakhiWidget = () => {
         id: `nearby-${Date.now()}`,
         role: "assistant",
         text: res.needsLocation
-          ? res.sourceNote || "Please share your location or enter a place name."
+          ? res.sourceNote || "Please share your location or enter a village/PIN code."
           : res.items.length > 0
           ? `Found ${res.items.length} ${label.toLowerCase()} result${res.items.length === 1 ? "" : "s"} near ${res.resolvedLocation}.`
-          : `No ${label.toLowerCase()} listings found within ${res.radiusKm} km of ${res.resolvedLocation}.`,
+          : res.externalReachable === false
+          ? `Could not reach external map services right now and no AgroLink ${label.toLowerCase()} matched within ${res.radiusKm} km of ${res.resolvedLocation}.`
+          : `No ${label.toLowerCase()} found within ${res.radiusKm} km of ${res.resolvedLocation}. Try a nearby town or expand your search.`,
         language: lang,
         intent: "nearby",
         nearbyResults: res,
@@ -403,7 +599,9 @@ export const AgriSakhiWidget = () => {
 
   if (!isAuthenticated) return null;
 
-  const isOnline = statusQuery.isError ? false : (statusQuery.data?.online ?? true);
+  const isBackendReachable = browserOnline && !statusQuery.isError && (statusQuery.data?.online ?? true);
+  const isAiReady = Boolean(isBackendReachable && statusQuery.data?.aiConfigured);
+  const conversations = conversationsQuery.data?.data || [];
 
   return (
     <>
@@ -476,14 +674,20 @@ export const AgriSakhiWidget = () => {
                   <div className="flex items-center gap-1.5">
                     <h2 className="font-bold text-sm truncate">AgriSakhi</h2>
                     <span className="inline-flex items-center gap-1 rounded-full bg-black/20 px-1.5 py-0.5 text-[10px] font-medium">
-                      <span className={`h-1.5 w-1.5 rounded-full ${isOnline ? "bg-lime-300" : "bg-red-400"}`} />
-                      {isOnline ? "Online" : "Offline"}
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          !isBackendReachable ? "bg-red-400" : isAiReady ? "bg-lime-300" : "bg-amber-300"
+                        }`}
+                      />
+                      {!isBackendReachable ? "Offline" : isAiReady ? "Online" : "AI Disconnected"}
                     </span>
                   </div>
                   <p className="text-[11px] text-emerald-100 truncate">
-                    {statusQuery.data?.aiConfigured
-                      ? `Smart AI (${statusQuery.data.provider})`
-                      : "Your Smart Farming Companion"}
+                    {!isBackendReachable
+                      ? "Check internet or server connection"
+                      : isAiReady
+                      ? `Connected · ${statusQuery.data?.provider}${statusQuery.data?.model ? ` (${statusQuery.data.model})` : ""}`
+                      : "Configure AI provider key on backend"}
                   </p>
                 </div>
               </div>
@@ -495,7 +699,7 @@ export const AgriSakhiWidget = () => {
                     if (voice.voiceEnabled) voice.stopSpeaking();
                     voice.setVoiceEnabled(!voice.voiceEnabled);
                   }}
-                  title={voice.voiceEnabled ? "Disable auto voice output" : "Enable voice output"}
+                  title={voice.voiceEnabled ? "Mute auto voice output" : "Unmute voice output"}
                   className="rounded-lg p-1.5 hover:bg-white/15 transition-colors"
                   aria-label="Toggle voice output"
                 >
@@ -526,14 +730,14 @@ export const AgriSakhiWidget = () => {
               </div>
             </div>
 
-            {/* Sub-header controls: Language, Near Me shortcut, History Opt-in & Clear */}
-            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-              <div className="flex items-center gap-1">
+            {/* Sub-header controls: Language, New Chat, Chats, Near Me, History Opt-in & Clear */}
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+              <div className="flex flex-wrap items-center gap-1">
                 <select
                   aria-label="Assistant language"
                   value={lang}
                   onChange={(e) => setLang(e.target.value as AssistantLang)}
-                  className="h-7 rounded-md bg-white/15 px-2 text-[11px] font-medium text-white border border-white/25 focus:outline-none [&>option]:text-foreground"
+                  className="h-7 rounded-md bg-white/15 px-1.5 text-[11px] font-medium text-white border border-white/25 focus:outline-none [&>option]:text-foreground"
                 >
                   {ASSISTANT_LANGUAGES.map((l) => (
                     <option key={l.code} value={l.code}>
@@ -544,13 +748,40 @@ export const AgriSakhiWidget = () => {
 
                 <button
                   type="button"
+                  data-testid="agrisakhi-new-chat"
+                  onClick={handleNewConversation}
+                  title="Start a new conversation"
+                  className="inline-flex h-7 items-center gap-1 rounded-md bg-white/15 px-2 font-medium text-white border border-white/25 hover:bg-white/25 transition-colors"
+                >
+                  <MessageSquarePlus className="h-3 w-3" />
+                  <span>New</span>
+                </button>
+
+                {historyOptIn && (
+                  <button
+                    type="button"
+                    onClick={() => setShowConversations((v) => !v)}
+                    title="Browse saved conversations"
+                    className={`inline-flex h-7 items-center gap-1 rounded-md px-2 font-medium transition-colors border ${
+                      showConversations
+                        ? "bg-white text-emerald-800 border-white"
+                        : "bg-white/15 text-white border-white/25 hover:bg-white/25"
+                    }`}
+                  >
+                    <MessagesSquare className="h-3 w-3" />
+                    <span>Chats{conversations.length > 0 ? ` (${conversations.length})` : ""}</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
                   onClick={() => setShowNearMe((v) => !v)}
                   className={`inline-flex h-7 items-center gap-1 rounded-md px-2 font-medium transition-colors border ${
                     showNearMe ? "bg-white text-emerald-800 border-white" : "bg-white/15 text-white border-white/25 hover:bg-white/25"
                   }`}
                 >
                   <MapPin className="h-3 w-3" />
-                  <span>Find Near Me</span>
+                  <span>Near Me</span>
                 </button>
               </div>
 
@@ -564,13 +795,13 @@ export const AgriSakhiWidget = () => {
                   }`}
                 >
                   <History className="h-3 w-3" />
-                  <span>{historyOptIn ? "History On" : "History Off"}</span>
+                  <span>{historyOptIn ? "Save On" : "Save Off"}</span>
                 </button>
                 {messages.length > 0 && (
                   <button
                     type="button"
                     onClick={() => void handleClearHistory()}
-                    title="Clear conversation history"
+                    title="Delete all conversation history"
                     className="inline-flex h-7 items-center justify-center rounded-md bg-white/15 px-1.5 border border-white/25 hover:bg-red-500/80 transition-colors"
                     aria-label="Clear chat history"
                   >
@@ -580,6 +811,51 @@ export const AgriSakhiWidget = () => {
               </div>
             </div>
           </header>
+
+          {/* Saved Conversations Drawer */}
+          {showConversations && (
+            <div className="shrink-0 max-h-48 overflow-y-auto border-b border-border bg-muted/40 p-2.5 space-y-1.5 text-xs">
+              <div className="flex items-center justify-between px-1">
+                <span className="font-semibold text-foreground">Your Saved Conversations</span>
+                <button type="button" onClick={() => setShowConversations(false)} className="text-muted-foreground hover:text-foreground">
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              {conversations.length === 0 ? (
+                <p className="px-1 py-2 text-muted-foreground">No saved conversations yet.</p>
+              ) : (
+                conversations.map((conv) => (
+                  <div
+                    key={conv.id}
+                    className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 ${
+                      activeConversationId === conv.id && !isStartingNewChat
+                        ? "border-emerald-500 bg-emerald-500/10"
+                        : "border-border bg-card"
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => void handleSelectConversation(conv.id)}
+                      className="flex-1 text-left min-w-0"
+                    >
+                      <p className="font-medium text-foreground truncate">{conv.title}</p>
+                      <p className="text-[10px] text-muted-foreground truncate">
+                        {conv.language.toUpperCase()} · {conv.messageCount} msgs
+                      </p>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteConversation(conv.id)}
+                      aria-label={`Delete conversation ${conv.title}`}
+                      className="shrink-0 rounded p-1 text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
 
           {/* Optional Find Near Me Bar */}
           {showNearMe && (
@@ -594,7 +870,7 @@ export const AgriSakhiWidget = () => {
                 </button>
               </div>
               <div className="flex flex-wrap gap-1.5">
-                <Button type="button" size="sm" variant="outline" className="h-7 gap-1 text-[11px]" disabled={locating} onClick={requestGpsLocation}>
+                <Button type="button" size="sm" variant="outline" className="h-7 gap-1 text-[11px]" disabled={locating} onClick={() => requestGpsLocation()}>
                   {locating ? <Loader2 className="h-3 w-3 animate-spin" /> : <Crosshair className="h-3 w-3 text-emerald-600" />}
                   {coords ? "GPS Ready ✓" : "Use GPS"}
                 </Button>
@@ -656,7 +932,7 @@ export const AgriSakhiWidget = () => {
               </div>
             </div>
 
-            {historyQuery.isLoading && (
+            {historyQuery.isLoading && !isStartingNewChat && (
               <div className="flex justify-center py-4">
                 <Loader2 className="h-4 w-4 animate-spin text-primary" />
               </div>
@@ -670,40 +946,117 @@ export const AgriSakhiWidget = () => {
                     className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm shadow-xs ${
                       isUser
                         ? "rounded-tr-none bg-emerald-600 text-white"
+                        : m.isError
+                        ? "rounded-tl-none border border-destructive/40 bg-destructive/10 text-foreground"
                         : "rounded-tl-none border border-border bg-card text-foreground"
                     }`}
                   >
-                    <p className="whitespace-pre-wrap break-words leading-relaxed">{m.text}</p>
+                    {m.isError ? (
+                      <div className="space-y-2">
+                        <p className="flex items-start gap-1.5 text-destructive font-medium leading-relaxed">
+                          <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                          <span>{m.text}</span>
+                        </p>
+                        {lastFailedPromptRef.current && m.errorCode !== "SESSION_EXPIRED" && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={handleRetryLast}
+                            className="h-7 gap-1 text-[11px]"
+                          >
+                            <RotateCcw className="h-3 w-3" /> Retry
+                          </Button>
+                        )}
+                      </div>
+                    ) : (
+                      <p className="whitespace-pre-wrap break-words leading-relaxed">{m.text}</p>
+                    )}
 
                     {/* Voice playback control for AI replies */}
-                    {!isUser && voice.ttsSupported && (
+                    {!isUser && !m.isError && voice.ttsSupported && (
                       <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-border/50 pt-1.5 text-[10px] text-muted-foreground">
-                        <span className="flex items-center gap-1">
+                        <span className="flex items-center gap-1 capitalize">
                           <Sparkles className="h-2.5 w-2.5 text-emerald-600" />
-                          {m.provider === "extension-engine" ? "Agronomic Guide" : m.provider || "AgriSakhi"}
+                          {m.provider || "AgriSakhi"}
                         </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            voice.speakingId === m.id
-                              ? voice.stopSpeaking()
-                              : voice.speak(m.speechText || m.text, m.language || lang, m.id)
-                          }
-                          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium hover:bg-muted text-foreground"
-                        >
-                          {voice.speakingId === m.id ? (
-                            <>
-                              <VolumeX className="h-3 w-3 text-red-500" /> Stop
-                            </>
-                          ) : (
-                            <>
-                              <Volume2 className="h-3 w-3 text-emerald-600" /> Listen
-                            </>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              voice.speakingId === m.id
+                                ? voice.stopSpeaking()
+                                : voice.speak(m.speechText || m.text, m.language || lang, m.id)
+                            }
+                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium hover:bg-muted text-foreground"
+                          >
+                            {voice.speakingId === m.id ? (
+                              <>
+                                <VolumeX className="h-3 w-3 text-red-500" /> Stop
+                              </>
+                            ) : (
+                              <>
+                                <Volume2 className="h-3 w-3 text-emerald-600" /> Listen
+                              </>
+                            )}
+                          </button>
+                          {voice.speakingId !== m.id && (
+                            <button
+                              type="button"
+                              onClick={() => voice.speak(m.speechText || m.text, m.language || lang, m.id)}
+                              title="Replay audio"
+                              aria-label="Replay response"
+                              className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 font-medium hover:bg-muted text-foreground"
+                            >
+                              <RotateCcw className="h-2.5 w-2.5" />
+                            </button>
                           )}
-                        </button>
+                        </div>
                       </div>
                     )}
                   </div>
+
+                  {/* Inline Location Consent / PIN Code Fallback for Nearby Searches */}
+                  {m.nearbyResults?.needsLocation && (
+                    <div className="w-[92%] rounded-xl border border-emerald-500/30 bg-card p-2.5 text-xs shadow-xs space-y-2">
+                      <p className="font-medium text-foreground">Share location to search real nearby agricultural shops:</p>
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={locating || nearbyBusy}
+                        onClick={() =>
+                          requestGpsLocation((nextCoords) => {
+                            void runNearbyLookup(m.nearbyResults?.serviceType || "all", nextCoords);
+                          })
+                        }
+                        className="h-7 w-full gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-xs"
+                      >
+                        {locating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Crosshair className="h-3.5 w-3.5" />}
+                        Allow GPS Location & Search
+                      </Button>
+                      <div className="flex gap-1.5">
+                        <Input
+                          value={inlinePlace}
+                          onChange={(e) => setInlinePlace(e.target.value)}
+                          placeholder="Or enter village, town or PIN code"
+                          className="h-7 text-xs"
+                        />
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={!inlinePlace.trim() || nearbyBusy}
+                          onClick={() => {
+                            setManualPlace(inlinePlace.trim());
+                            void runNearbyLookup(m.nearbyResults?.serviceType || "all", null, inlinePlace.trim());
+                          }}
+                          className="h-7 text-xs shrink-0"
+                        >
+                          Search
+                        </Button>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Real AgroLink Marketplace Search Cards */}
                   {m.searchResults && (
@@ -717,31 +1070,56 @@ export const AgriSakhiWidget = () => {
                           onClick={() => setOpen(false)}
                           className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
                         >
-                          Open Page <ExternalLink className="h-3 w-3" />
+                          Browse All <ExternalLink className="h-3 w-3" />
                         </Link>
                       </div>
                       {m.searchResults.items.length === 0 ? (
-                        <p className="text-muted-foreground">No matching records in MongoDB right now.</p>
+                        <p className="text-muted-foreground">No matching listings found in AgroLink right now.</p>
                       ) : (
                         <div className="space-y-1.5">
                           {m.searchResults.items.map((item) => (
-                            <Link
+                            <div
                               key={`${item.type}-${item.id}`}
-                              to={m.searchResults!.marketplaceUrl}
-                              onClick={() => setOpen(false)}
-                              className="flex items-center justify-between gap-2 rounded-lg border border-border/70 p-2 hover:border-primary/50 hover:bg-muted/40 transition-colors"
+                              className="rounded-lg border border-border/70 p-2 space-y-1.5 hover:border-primary/40 transition-colors"
                             >
-                              <div className="min-w-0">
-                                <p className="font-medium text-foreground truncate">{item.name}</p>
-                                <p className="text-[11px] text-muted-foreground truncate">
-                                  <Badge variant="outline" className="mr-1.5 text-[9px] py-0 capitalize">{item.type}</Badge>
-                                  {item.location || "Regional"}
-                                </p>
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <p className="font-medium text-foreground truncate">{item.name}</p>
+                                  <p className="text-[11px] text-muted-foreground truncate">
+                                    <Badge variant="outline" className="mr-1.5 text-[9px] py-0 capitalize">{item.type}</Badge>
+                                    {item.location || "Regional"}
+                                    {item.distanceKm != null ? ` · ${item.distanceKm} km` : ""}
+                                  </p>
+                                </div>
+                                <span className="font-bold text-primary shrink-0">
+                                  {formatINR(item.price)}/{item.priceUnit}
+                                </span>
                               </div>
-                              <span className="font-bold text-primary shrink-0">
-                                {formatINR(item.price)}/{item.priceUnit}
-                              </span>
-                            </Link>
+                              <div className="flex items-center justify-between gap-2">
+                                <Badge
+                                  variant={item.available ? "secondary" : "outline"}
+                                  className={`text-[10px] py-0 ${item.available ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" : ""}`}
+                                >
+                                  {item.available ? "Available" : "Unavailable"}
+                                </Badge>
+                                <div className="flex items-center gap-2 text-[11px] font-medium">
+                                  <Link
+                                    to={m.searchResults!.marketplaceUrl}
+                                    onClick={() => setOpen(false)}
+                                    className="text-muted-foreground hover:text-foreground hover:underline"
+                                  >
+                                    View Details
+                                  </Link>
+                                  <Link
+                                    to={m.searchResults!.marketplaceUrl}
+                                    onClick={() => setOpen(false)}
+                                    className="text-emerald-700 dark:text-emerald-400 hover:underline"
+                                  >
+                                    {item.type === "equipment" || item.type === "worker" ? "Book Now" : "Buy Now"}
+                                  </Link>
+                                </div>
+                              </div>
+                            </div>
                           ))}
                         </div>
                       )}
@@ -749,49 +1127,55 @@ export const AgriSakhiWidget = () => {
                   )}
 
                   {/* Real Nearby Agricultural Services Cards */}
-                  {m.nearbyResults && !m.nearbyResults.needsLocation && m.nearbyResults.items.length > 0 && (
+                  {m.nearbyResults && !m.nearbyResults.needsLocation && (
                     <div className="w-[92%] space-y-1.5 rounded-xl border border-border bg-card p-2.5 text-xs shadow-xs">
                       <p className="font-semibold text-foreground">
                         Nearby around {m.nearbyResults.resolvedLocation}
                       </p>
-                      {m.nearbyResults.items.slice(0, 6).map((place) => (
-                        <div key={place.id} className="rounded-lg border border-border/70 p-2 space-y-1">
-                          <div className="flex items-start justify-between gap-2">
-                            <p className="font-semibold text-foreground leading-tight">{place.name}</p>
-                            {place.distanceKm != null && (
-                              <Badge variant="secondary" className="text-[10px] shrink-0">
-                                {place.distanceKm} km
-                              </Badge>
-                            )}
+                      {m.nearbyResults.items.length === 0 ? (
+                        <p className="text-muted-foreground">
+                          No agricultural shops or services found within {m.nearbyResults.radiusKm || 20} km.
+                        </p>
+                      ) : (
+                        m.nearbyResults.items.slice(0, 6).map((place) => (
+                          <div key={place.id} className="rounded-lg border border-border/70 p-2 space-y-1">
+                            <div className="flex items-start justify-between gap-2">
+                              <p className="font-semibold text-foreground leading-tight">{place.name}</p>
+                              {place.distanceKm != null && (
+                                <Badge variant="secondary" className="text-[10px] shrink-0">
+                                  {place.distanceKm} km
+                                </Badge>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-muted-foreground capitalize">
+                              {place.category} · {place.source}
+                            </p>
+                            <p className="text-[11px] text-muted-foreground">{place.address}</p>
+                            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                              {place.phone && (
+                                <a href={`tel:${place.phone}`} className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline">
+                                  <Phone className="h-3 w-3" /> {place.phone}
+                                </a>
+                              )}
+                              {place.googleMapsUrl && (
+                                <a
+                                  href={place.googleMapsUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400 hover:underline"
+                                >
+                                  <MapPin className="h-3 w-3" /> Directions
+                                </a>
+                              )}
+                            </div>
                           </div>
-                          <p className="text-[11px] text-muted-foreground capitalize">
-                            {place.category} · {place.source}
-                          </p>
-                          <p className="text-[11px] text-muted-foreground">{place.address}</p>
-                          <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                            {place.phone && (
-                              <a href={`tel:${place.phone}`} className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline">
-                                <Phone className="h-3 w-3" /> {place.phone}
-                              </a>
-                            )}
-                            {place.googleMapsUrl && (
-                              <a
-                                href={place.googleMapsUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400 hover:underline"
-                              >
-                                <MapPin className="h-3 w-3" /> Directions
-                              </a>
-                            )}
-                          </div>
-                        </div>
-                      ))}
+                        ))
+                      )}
                     </div>
                   )}
 
                   {/* Follow-up suggestions */}
-                  {!isUser && m.suggestions && m.suggestions.length > 0 && (
+                  {!isUser && !m.isError && m.suggestions && m.suggestions.length > 0 && (
                     <div className="flex flex-wrap gap-1 max-w-[90%]">
                       {m.suggestions.slice(0, 3).map((s) => (
                         <button
@@ -823,18 +1207,33 @@ export const AgriSakhiWidget = () => {
             <div ref={endRef} />
           </div>
 
-          {/* Voice Status / Fallback Notice */}
-          {(voice.listening || voice.voiceError || !voice.speechRecognitionSupported) && (
-            <div className="shrink-0 border-t border-border bg-muted/40 px-3 py-1.5 text-[11px]">
+          {/* Voice Recording / Playback / Fallback Status Bar */}
+          {(voice.listening || voice.speakingId || voice.voiceError || voice.ttsNotice || !voice.speechRecognitionSupported) && (
+            <div className="shrink-0 border-t border-border bg-muted/40 px-3 py-1.5 text-[11px] space-y-0.5">
               {voice.listening ? (
-                <p className="flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400 font-medium">
-                  <span className="h-2 w-2 rounded-full bg-red-500 animate-pulse" />
-                  <span>Listening ({lang.toUpperCase()}): {voice.interimText || "Speak naturally..."}</span>
-                </p>
-              ) : voice.voiceError ? (
-                <p className="text-amber-700 dark:text-amber-400">{voice.voiceError}</p>
-              ) : (
+                <div className="flex items-center justify-between gap-2 text-emerald-700 dark:text-emerald-400 font-medium">
+                  <p className="flex items-center gap-1.5 truncate">
+                    <span className="h-2 w-2 shrink-0 rounded-full bg-red-500 animate-pulse" />
+                    <span className="truncate">Recording ({lang.toUpperCase()}): {voice.interimText || "Speak clearly..."}</span>
+                  </p>
+                  <button type="button" onClick={voice.stopListening} className="shrink-0 underline">
+                    Stop
+                  </button>
+                </div>
+              ) : voice.speakingId ? (
+                <div className="flex items-center justify-between gap-2 text-emerald-700 dark:text-emerald-400 font-medium">
+                  <span>Speaking answer aloud...</span>
+                  <button type="button" onClick={voice.stopSpeaking} className="underline">
+                    Stop audio
+                  </button>
+                </div>
+              ) : null}
+              {voice.voiceError && <p className="text-amber-700 dark:text-amber-400">{voice.voiceError}</p>}
+              {!voice.speechRecognitionSupported && !voice.voiceError && (
                 <p className="text-muted-foreground">Voice input unavailable in this browser — type your question below.</p>
+              )}
+              {voice.ttsNotice && !voice.voiceError && (
+                <p className="text-muted-foreground">{voice.ttsNotice}</p>
               )}
             </div>
           )}

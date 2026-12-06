@@ -1,29 +1,31 @@
+const mongoose = require("mongoose");
+const AssistantConversation = require("../models/AssistantConversation");
 const AssistantMessage = require("../models/AssistantMessage");
 const User = require("../models/User");
 const ApiError = require("../utils/apiError");
 const asyncHandler = require("../utils/asyncHandler");
 const { serializeSelf } = require("../utils/serializers");
-const aiSvc = require("../services/agrisakhiAiService");
+const aiSvc = require("../services/aiService");
 const nearbySvc = require("../services/agrisakhiNearbyService");
 const searchSvc = require("../services/smartSearchParser");
 
-const ALLOWED_LANGS = ["en", "kn", "hi", "te", "ta", "ml"];
+const ALLOWED_LANGS = ["en", "kn", "hi", "te", "ta"];
 
 const detectScriptLanguage = (text, preferred = "en") => {
   if (/[\u0C80-\u0CFF]/.test(text)) return "kn";
   if (/[\u0900-\u097F]/.test(text)) return "hi";
   if (/[\u0C00-\u0C7F]/.test(text)) return "te";
   if (/[\u0B80-\u0BFF]/.test(text)) return "ta";
-  if (/[\u0D00-\u0D7F]/.test(text)) return "ml";
   return ALLOWED_LANGS.includes(preferred) ? preferred : "en";
 };
 
 const isNearbyIntent = (text = "") =>
-  /(near me|nearby|nearest|shops near|lab near|clinic near|office near|find .* near|directions|ಹತ್ತಿರ|पास|அருகில்|దగ్గర)/i.test(text);
+  /(near me|nearby|nearest|shops near|lab near|clinic near|office near|find .* near|directions|soil test.* near|vet.* near|ಹತ್ತಿರ|पास|அருகில்|దగ్గర)/i.test(text);
 
 const isMarketplaceSearchIntent = (text = "") =>
-  /^(find|show|search|get|list|look for)\b/i.test(text.trim()) ||
-  /(for rent|under\s*₹?\d+|below\s*₹?\d+|between\s*₹?\d+|workers available|tractor for rent|organic fertilizer|seed suitable|equipment owner|irrigation equipment)/i.test(text);
+  /(for rent|under\s*₹?\d+|below\s*₹?\d+|between\s*₹?\d+|workers? (available|near)|tractor for rent|organic fertilizer|fertilizer below|seed suitable|equipment owner|irrigation equipment|rent a tractor)/i.test(text) ||
+  (/^(find|show|search|get|list|look for)\b/i.test(text.trim()) &&
+    /(tractor|harvester|tiller|rotavator|sprayer|equipment|fertilizer|fertiliser|seed|seeds|worker|workers|labour|labor|pump|drone)/i.test(text));
 
 const cleanSpeechText = (text = "") =>
   String(text)
@@ -32,12 +34,45 @@ const cleanSpeechText = (text = "") =>
     .replace(/\s+/g, " ")
     .trim();
 
+const formatConversationTitle = (text = "") => {
+  const clean = String(text).replace(/\s+/g, " ").trim();
+  if (!clean) return "New Conversation";
+  return clean.length > 56 ? `${clean.slice(0, 53)}...` : clean;
+};
+
+const serializeMessage = (m) => ({
+  id: String(m._id),
+  conversationId: m.conversationId ? String(m.conversationId) : null,
+  role: m.role,
+  text: m.text,
+  speechText: cleanSpeechText(m.text),
+  language: m.language,
+  intent: m.intent,
+  suggestions: m.suggestions || [],
+  searchResults: m.searchResults || null,
+  nearbyResults: m.nearbyResults || null,
+  provider: m.provider || "gemini",
+  createdAt: m.createdAt,
+});
+
+const serializeConversation = (c) => ({
+  id: String(c._id),
+  title: c.title,
+  language: c.language,
+  messageCount: c.messageCount || 0,
+  lastMessagePreview: c.lastMessagePreview || "",
+  lastMessageAt: c.lastMessageAt || c.updatedAt,
+  createdAt: c.createdAt,
+  updatedAt: c.updatedAt,
+});
+
 const status = asyncHandler(async (req, res) => {
   const cfg = aiSvc.getProviderConfig();
   res.status(200).json({
     success: true,
     data: {
       online: true,
+      dbConnected: mongoose.connection.readyState === 1,
       assistantName: "AgriSakhi",
       aiConfigured: cfg.configured,
       provider: cfg.provider,
@@ -53,21 +88,63 @@ const handleConversationalMessage = async (req, { intent = "chat" } = {}) => {
   if (!rawText) throw new ApiError(400, "Message cannot be empty");
   if (rawText.length > 2000) throw new ApiError(400, "Message is too long (max 2000 characters)");
 
-  const reqLang = String(req.body.language || req.user.preferredLanguage || "en").toLowerCase();
-  const language = detectScriptLanguage(rawText, reqLang);
-  const optIn = req.user.settings?.aiHistoryOptIn !== false;
+  if (req.body.language && !ALLOWED_LANGS.includes(String(req.body.language).toLowerCase())) {
+    throw new ApiError(
+      400,
+      "Unsupported language. Supported languages: English (en), Kannada (kn), Hindi (hi), Telugu (te), and Tamil (ta)."
+    );
+  }
 
-  const history = optIn
-    ? await AssistantMessage.find({ userId: req.user._id }).sort({ createdAt: -1 }).limit(10).lean().then((rows) => rows.reverse())
-    : [];
+  const optIn = req.user.settings?.aiHistoryOptIn !== false;
+  let activeConv = null;
+
+  if (optIn) {
+    if (req.body.conversationId) {
+      activeConv = await AssistantConversation.findOne({
+        _id: req.body.conversationId,
+        userId: req.user._id,
+      });
+      if (!activeConv) {
+        throw new ApiError(404, "Conversation not found");
+      }
+    } else if (!req.body.newConversation) {
+      activeConv = await AssistantConversation.findOne({ userId: req.user._id }).sort({ lastMessageAt: -1 });
+    }
+  }
+
+  const baseLang = String(req.body.language || activeConv?.language || req.user.preferredLanguage || "en").toLowerCase();
+  const language = detectScriptLanguage(rawText, ALLOWED_LANGS.includes(baseLang) ? baseLang : "en");
+
+  let history = [];
+  if (optIn && activeConv) {
+    const rows = await AssistantMessage.find({
+      userId: req.user._id,
+      conversationId: activeConv._id,
+    })
+      .sort({ createdAt: -1 })
+      .limit(12)
+      .lean();
+    history = rows.reverse();
+  } else if (!optIn && Array.isArray(req.body.sessionHistory)) {
+    history = req.body.sessionHistory
+      .filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.text === "string")
+      .slice(-12)
+      .map((m) => ({ role: m.role, text: m.text.slice(0, 1500) }));
+  }
 
   let searchResultPayload = null;
   let nearbyPayload = null;
   let marketplaceContext = "";
+  let nearbyContext = "";
   let resolvedIntent = intent;
 
-  // Check if the farmer asked for nearby physical shops/offices/labs OR AgroLink marketplace search
-  if (isNearbyIntent(rawText) && /(shop|store|vet|veterinary|office|kvk|lab|soil test|market|mandi|supplier|centre|center|service|ಅಂಗಡಿ|दुकान|केंद्र|கடை|దుకాణం)/i.test(rawText)) {
+  // Detect nearby physical agricultural shops/labs/offices vs AgroLink marketplace queries
+  if (
+    isNearbyIntent(rawText) &&
+    /(shop|store|vet|veterinary|office|kvk|lab|soil test|market|mandi|supplier|centre|center|service|agro|fertilizer|seed|irrigation|ಅಂಗಡಿ|दुकान|केंद्र|கடை|దుకాణం)/i.test(
+      rawText
+    )
+  ) {
     resolvedIntent = "nearby";
     const serviceType = nearbySvc.detectServiceCategory(rawText);
     nearbyPayload = await nearbySvc.findNearbyServices({
@@ -78,122 +155,127 @@ const handleConversationalMessage = async (req, { intent = "chat" } = {}) => {
       radiusKm: req.body.radiusKm || 20,
       user: req.user,
     });
+
+    if (nearbyPayload.needsLocation) {
+      nearbyContext = "NO GPS COORDINATES OR VILLAGE/PIN PROVIDED YET. Politely ask the farmer to allow location permission or type their village/district/PIN code so we can search real nearby places.";
+    } else if (nearbyPayload.items.length > 0) {
+      nearbyContext = nearbyPayload.items
+        .slice(0, 8)
+        .map(
+          (p) =>
+            `- ${p.name} (${p.category}) | Address: ${p.address}${p.distanceKm != null ? ` | Distance: ${p.distanceKm} km` : ""}${p.phone ? ` | Phone: ${p.phone}` : ""} | Source: ${p.source}`
+        )
+        .join("\n");
+    } else {
+      nearbyContext = `Search near "${nearbyPayload.resolvedLocation}" (${nearbyPayload.radiusKm} km radius) returned 0 verified agricultural businesses (${nearbyPayload.externalReachable === false ? "external map directory unreachable" : "no map entries listed"}). Inform the farmer honestly without inventing any business.`;
+    }
   } else if (isMarketplaceSearchIntent(rawText)) {
     resolvedIntent = "search";
-    searchResultPayload = await searchSvc.runSmartMarketplaceSearch(rawText, req.user);
+    searchResultPayload = await searchSvc.runSmartMarketplaceSearch(rawText, req.user, {
+      lat: req.body.lat,
+      lng: req.body.lng,
+      locationText: req.body.locationText,
+    });
+
     if (searchResultPayload.items.length > 0) {
       marketplaceContext = searchResultPayload.items
-        .map((i) => `- ${i.name} (${i.type}, ₹${i.price}/${i.priceUnit}, ${i.location || "Regional"})`)
+        .map(
+          (i) =>
+            `- ${i.name} (${i.type}, Price: ₹${i.price}/${i.priceUnit}, Location: ${i.location || "Regional"}, Available: ${i.available ? "Yes" : "Currently unavailable"}${i.distanceKm != null ? `, Distance: ${i.distanceKm} km` : ""})`
+        )
         .join("\n");
+    } else {
+      marketplaceContext = `AgroLink database query for "${rawText}" returned 0 matching listings. Inform the farmer honestly and suggest widening filters or browsing the marketplace.`;
     }
   }
 
-  let replyText = "";
-  let provider = "extension-engine";
-  let aiConfigured = false;
-  let suggestions = [];
+  const aiPromptText =
+    resolvedIntent === "nearby" || resolvedIntent === "search"
+      ? `${rawText}\n\n[Respond naturally in 2-5 short sentences strictly using only the verified search results in context. Never invent prices, phone numbers, or business names.]`
+      : rawText;
 
-  if (resolvedIntent === "nearby" && nearbyPayload) {
-    if (nearbyPayload.needsLocation) {
-      replyText =
-        language === "kn"
-          ? "ಹತ್ತಿರದ ಕೃಷಿ ಸೇವೆಗಳನ್ನು ಹುಡುಕಲು ದಯವಿಟ್ಟು ನಿಮ್ಮ GPS ಸ್ಥಳಕ್ಕೆ ಅನುಮತಿ ನೀಡಿ ಅಥವಾ ನಿಮ್ಮ ಗ್ರಾಮ, ಪಟ್ಟಣ, ಜಿಲ್ಲೆ ಅಥವಾ ಪಿನ್ ಕೋಡ್ ನಮೂದಿಸಿ."
-          : "To find nearby agricultural services, please allow location access or enter your village, town, district, or PIN code below.";
-    } else if (nearbyPayload.items.length > 0) {
-      replyText =
-        language === "kn"
-          ? `${nearbyPayload.resolvedLocation} ಸುತ್ತಮುತ್ತ ${nearbyPayload.items.length} ಕೃಷಿ ಸೇವೆಗಳು/ಪೂರೈಕೆದಾರರು ಕಂಡುಬಂದಿವೆ. ವಿವರಗಳು ಮತ್ತು Google Maps ದಿಕ್ಕುಗಳನ್ನು ಕೆಳಗೆ ನೋಡಿ.`
-          : `Found ${nearbyPayload.items.length} agricultural service${nearbyPayload.items.length === 1 ? "" : "s"} near ${nearbyPayload.resolvedLocation}. You can inspect distances, contact numbers (where listed), and Google Maps directions below.`;
-    } else {
-      replyText = nearbyPayload.externalReachable === false
-        ? `Could not reach the external map directory right now, and no AgroLink listings matched within ${nearbyPayload.radiusKm} km of ${nearbyPayload.resolvedLocation}. Try increasing the radius or checking another town.`
-        : `No matching agricultural services were found within ${nearbyPayload.radiusKm} km of ${nearbyPayload.resolvedLocation}. Try searching a nearby town or expanding the radius.`;
-    }
-    provider = nearbyPayload.externalProvider || "OpenStreetMap";
-  } else if (resolvedIntent === "search" && searchResultPayload) {
-    const count = searchResultPayload.items.length;
-    if (count > 0) {
-      const reply = await aiSvc.generateReply({
-        message: `Summarize clearly in 2 short sentences that I found ${searchResultPayload.total} matching ${searchResultPayload.filters.type === "all" ? "AgroLink" : searchResultPayload.filters.type} listings for "${rawText}", and encourage checking the interactive cards below.`,
-        language,
-        user: req.user,
-        history,
-        marketplaceContext,
-      });
-      replyText = reply.text;
-      provider = reply.provider;
-      aiConfigured = reply.aiConfigured;
-    } else {
-      replyText =
-        language === "kn"
-          ? `"${rawText}" ಗೆ ಹೊಂದುವ ಯಾವುದೇ ಪಟ್ಟಿಗಳು AgroLink ಮಾರುಕಟ್ಟೆಯಲ್ಲಿ ಕಂಡುಬಂದಿಲ್ಲ. ದಯವಿಟ್ಟು ಬೆಲೆ ಮಿತಿ ಅಥವಾ ಹುಡುಕಾಟ ಪದಗಳನ್ನು ಬದಲಾಯಿಸಿ ಪ್ರಯತ್ನಿಸಿ.`
-          : `No matching listings were found in AgroLink for "${rawText}". Try adjusting your price filter, location, or browse all categories on the marketplace page.`;
-    }
-    suggestions = ["Show fertilizer under ₹500", "Find a tractor for rent", "Find fertilizer shops near me"];
-  } else {
-    const reply = await aiSvc.generateReply({
-      message: rawText,
-      language,
-      user: req.user,
-      history,
-      marketplaceContext,
-    });
-    replyText = reply.text;
-    provider = reply.provider;
-    aiConfigured = reply.aiConfigured;
-    suggestions = reply.suggestions;
-  }
+  const reply = await aiSvc.generateReply({
+    message: aiPromptText,
+    language,
+    user: req.user,
+    history,
+    marketplaceContext,
+    nearbyContext,
+  });
+
+  const compactSearchResults = searchResultPayload
+    ? {
+        total: searchResultPayload.total,
+        marketplaceUrl: searchResultPayload.marketplaceUrl,
+        filters: searchResultPayload.filters,
+        items: searchResultPayload.items.slice(0, 6),
+      }
+    : null;
 
   let savedUserMsg = null;
   let savedBotMsg = null;
 
   if (optIn) {
+    if (!activeConv) {
+      activeConv = await AssistantConversation.create({
+        userId: req.user._id,
+        title: formatConversationTitle(rawText),
+        language,
+        retentionConsent: true,
+      });
+    }
+
     savedUserMsg = await AssistantMessage.create({
       userId: req.user._id,
+      conversationId: activeConv._id,
       role: "user",
       text: rawText,
       language,
       intent: resolvedIntent,
+      provider: reply.provider,
     });
+
     savedBotMsg = await AssistantMessage.create({
       userId: req.user._id,
+      conversationId: activeConv._id,
       role: "assistant",
-      text: replyText,
+      text: reply.text,
       language,
       intent: resolvedIntent,
-      suggestions,
-      searchResults: searchResultPayload
-        ? {
-            total: searchResultPayload.total,
-            marketplaceUrl: searchResultPayload.marketplaceUrl,
-            filters: searchResultPayload.filters,
-            items: searchResultPayload.items.slice(0, 6),
-          }
-        : null,
+      suggestions: reply.suggestions || [],
+      searchResults: compactSearchResults,
       nearbyResults: nearbyPayload,
-      provider,
+      provider: reply.provider,
     });
+
+    await AssistantConversation.updateOne(
+      { _id: activeConv._id, userId: req.user._id },
+      {
+        $set: {
+          language,
+          lastMessageAt: new Date(),
+          lastMessagePreview: reply.text.slice(0, 180),
+        },
+        $inc: { messageCount: 2 },
+      }
+    );
   }
 
   return {
     id: savedBotMsg ? String(savedBotMsg._id) : `tmp-${Date.now()}`,
+    conversationId: activeConv ? String(activeConv._id) : null,
+    conversationTitle: activeConv ? activeConv.title : null,
     userMessageId: savedUserMsg ? String(savedUserMsg._id) : null,
     role: "assistant",
-    text: replyText,
-    speechText: cleanSpeechText(replyText),
+    text: reply.text,
+    speechText: cleanSpeechText(reply.text),
     language,
     intent: resolvedIntent,
-    provider,
-    aiConfigured,
-    suggestions,
-    searchResults: searchResultPayload
-      ? {
-          total: searchResultPayload.total,
-          marketplaceUrl: searchResultPayload.marketplaceUrl,
-          filters: searchResultPayload.filters,
-          items: searchResultPayload.items.slice(0, 6),
-        }
-      : null,
+    provider: reply.provider,
+    model: reply.model,
+    aiConfigured: reply.aiConfigured,
+    suggestions: reply.suggestions || [],
+    searchResults: compactSearchResults,
     nearbyResults: nearbyPayload,
     createdAt: savedBotMsg?.createdAt || new Date().toISOString(),
   };
@@ -209,41 +291,118 @@ const voice = asyncHandler(async (req, res) => {
   res.status(200).json({ success: true, data: result });
 });
 
-const getHistory = asyncHandler(async (req, res) => {
+const listConversations = asyncHandler(async (req, res) => {
   const optIn = req.user.settings?.aiHistoryOptIn !== false;
   if (!optIn) {
     return res.status(200).json({ success: true, historyOptIn: false, data: [] });
   }
-  const rows = await AssistantMessage.find({ userId: req.user._id })
-    .sort({ createdAt: 1 })
-    .limit(60)
+  const conversations = await AssistantConversation.find({ userId: req.user._id })
+    .sort({ lastMessageAt: -1 })
+    .limit(30)
     .lean();
+  res.status(200).json({
+    success: true,
+    historyOptIn: true,
+    data: conversations.map(serializeConversation),
+  });
+});
+
+const createConversation = asyncHandler(async (req, res) => {
+  const optIn = req.user.settings?.aiHistoryOptIn !== false;
+  if (!optIn) {
+    return res.status(200).json({
+      success: true,
+      historyOptIn: false,
+      data: null,
+      message: "History saving is disabled; temporary session ready.",
+    });
+  }
+  const language = ALLOWED_LANGS.includes(req.body.language) ? req.body.language : req.user.preferredLanguage || "en";
+  const conv = await AssistantConversation.create({
+    userId: req.user._id,
+    title: formatConversationTitle(req.body.title || "New Conversation"),
+    language: ALLOWED_LANGS.includes(language) ? language : "en",
+    retentionConsent: true,
+  });
+  res.status(201).json({
+    success: true,
+    historyOptIn: true,
+    data: serializeConversation(conv),
+  });
+});
+
+const getConversation = asyncHandler(async (req, res) => {
+  const optIn = req.user.settings?.aiHistoryOptIn !== false;
+  if (!optIn) {
+    return res.status(200).json({ success: true, historyOptIn: false, data: { conversation: null, messages: [] } });
+  }
+  const conv = await AssistantConversation.findOne({ _id: req.params.id, userId: req.user._id }).lean();
+  if (!conv) {
+    throw new ApiError(404, "Conversation not found");
+  }
+  const messages = await AssistantMessage.find({ userId: req.user._id, conversationId: conv._id })
+    .sort({ createdAt: 1 })
+    .limit(100)
+    .lean();
+  res.status(200).json({
+    success: true,
+    historyOptIn: true,
+    data: {
+      conversation: serializeConversation(conv),
+      messages: messages.map(serializeMessage),
+    },
+  });
+});
+
+const deleteConversation = asyncHandler(async (req, res) => {
+  const conv = await AssistantConversation.findOneAndDelete({ _id: req.params.id, userId: req.user._id });
+  if (!conv) {
+    throw new ApiError(404, "Conversation not found");
+  }
+  const deleted = await AssistantMessage.deleteMany({ userId: req.user._id, conversationId: conv._id });
+  res.status(200).json({
+    success: true,
+    message: "Conversation deleted",
+    data: { id: String(conv._id), deletedMessages: deleted.deletedCount },
+  });
+});
+
+const getHistory = asyncHandler(async (req, res) => {
+  const optIn = req.user.settings?.aiHistoryOptIn !== false;
+  if (!optIn) {
+    return res.status(200).json({ success: true, historyOptIn: false, conversationId: null, data: [] });
+  }
+
+  let conv = null;
+  if (req.query.conversationId && mongoose.Types.ObjectId.isValid(String(req.query.conversationId))) {
+    conv = await AssistantConversation.findOne({ _id: req.query.conversationId, userId: req.user._id }).lean();
+  } else {
+    conv = await AssistantConversation.findOne({ userId: req.user._id }).sort({ lastMessageAt: -1 }).lean();
+  }
+
+  const filter = conv
+    ? { userId: req.user._id, conversationId: conv._id }
+    : { userId: req.user._id };
+
+  const rows = await AssistantMessage.find(filter).sort({ createdAt: 1 }).limit(60).lean();
 
   res.status(200).json({
     success: true,
     historyOptIn: true,
-    data: rows.map((m) => ({
-      id: String(m._id),
-      role: m.role,
-      text: m.text,
-      speechText: cleanSpeechText(m.text),
-      language: m.language,
-      intent: m.intent,
-      suggestions: m.suggestions || [],
-      searchResults: m.searchResults || null,
-      nearbyResults: m.nearbyResults || null,
-      provider: m.provider || "extension-engine",
-      createdAt: m.createdAt,
-    })),
+    conversationId: conv ? String(conv._id) : null,
+    data: rows.map(serializeMessage),
   });
 });
 
 const clearHistory = asyncHandler(async (req, res) => {
-  const deleted = await AssistantMessage.deleteMany({ userId: req.user._id });
+  const [deletedMsgs, deletedConvs] = await Promise.all([
+    AssistantMessage.deleteMany({ userId: req.user._id }),
+    AssistantConversation.deleteMany({ userId: req.user._id }),
+  ]);
   res.status(200).json({
     success: true,
     message: "AgriSakhi conversation history cleared",
-    data: { deletedCount: deleted.deletedCount },
+    data: { deletedCount: deletedMsgs.deletedCount, deletedConversations: deletedConvs.deletedCount },
   });
 });
 
@@ -278,8 +437,25 @@ const nearby = asyncHandler(async (req, res) => {
 const smartSearch = asyncHandler(async (req, res) => {
   const q = String(req.body.query || "").trim();
   if (!q) throw new ApiError(400, "Search query is required");
-  const result = await searchSvc.runSmartMarketplaceSearch(q, req.user);
+  const result = await searchSvc.runSmartMarketplaceSearch(q, req.user, {
+    lat: req.body.lat,
+    lng: req.body.lng,
+    locationText: req.body.locationText,
+  });
   res.status(200).json({ success: true, data: result });
 });
 
-module.exports = { status, chat, voice, getHistory, clearHistory, updatePreferences, nearby, smartSearch };
+module.exports = {
+  status,
+  chat,
+  voice,
+  listConversations,
+  createConversation,
+  getConversation,
+  deleteConversation,
+  getHistory,
+  clearHistory,
+  updatePreferences,
+  nearby,
+  smartSearch,
+};

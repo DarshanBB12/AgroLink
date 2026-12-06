@@ -40,17 +40,21 @@ describe("AgriSakhiWidget", () => {
             success: true,
             data: {
               online: true,
+              dbConnected: true,
               assistantName: "AgriSakhi",
-              aiConfigured: false,
-              provider: "extension-engine",
-              model: "agronomic-context-v2",
-              supportedLanguages: ["en", "kn", "hi", "te", "ta", "ml"],
+              aiConfigured: true,
+              provider: "gemini",
+              model: "gemini-2.5-flash",
+              supportedLanguages: ["en", "kn", "hi", "te", "ta"],
               historyOptIn: true,
             },
           },
         };
       }
       if (url === "/assistant/history") {
+        return { data: { success: true, historyOptIn: true, conversationId: null, data: [] } };
+      }
+      if (url === "/assistant/conversations") {
         return { data: { success: true, historyOptIn: true, data: [] } };
       }
       return { data: { success: true, data: [] } };
@@ -61,12 +65,14 @@ describe("AgriSakhiWidget", () => {
         success: true,
         data: {
           id: "bot-1",
+          conversationId: "conv-1",
           role: "assistant",
           text: "For red soil with limited water, Ragi and Red Gram are suitable dryland options.",
           speechText: "For red soil with limited water, Ragi and Red Gram are suitable dryland options.",
           language: "en",
           intent: "chat",
-          provider: "extension-engine",
+          provider: "gemini",
+          model: "gemini-2.5-flash",
           suggestions: ["How much water does it need?"],
           createdAt: new Date().toISOString(),
         },
@@ -74,7 +80,7 @@ describe("AgriSakhiWidget", () => {
     });
   });
 
-  it("renders floating Ask AgriSakhi button and opens chat panel with suggested questions", async () => {
+  it("renders floating Ask AgriSakhi button, opens chat panel with suggested questions, sends message, and starts new chat", async () => {
     const user = userEvent.setup();
     renderApp(
       <TooltipProvider>
@@ -90,7 +96,7 @@ describe("AgriSakhiWidget", () => {
     const panel = await screen.findByTestId("agrisakhi-panel");
     expect(panel).toBeInTheDocument();
     expect(screen.getByText(/Namaskara! I'm AgriSakhi/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Which crop should I grow?" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Which crop is suitable for my land?" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Find fertilizer shops near me." })).toBeInTheDocument();
 
     const input = screen.getByLabelText("Message AgriSakhi");
@@ -98,12 +104,49 @@ describe("AgriSakhiWidget", () => {
     await user.click(screen.getByRole("button", { name: "Send message" }));
 
     await waitFor(() => {
-      expect(mockedApi.post).toHaveBeenCalledWith("/assistant/chat", expect.objectContaining({ message: "I have red soil and limited water" }));
+      expect(mockedApi.post).toHaveBeenCalledWith(
+        "/assistant/chat",
+        expect.objectContaining({ message: "I have red soil and limited water" })
+      );
       expect(screen.getByText(/Ragi and Red Gram/i)).toBeInTheDocument();
     });
 
+    await user.click(screen.getByTestId("agrisakhi-new-chat"));
+    expect(screen.queryByText(/Ragi and Red Gram/i)).not.toBeInTheDocument();
+
     await user.click(screen.getByRole("button", { name: "Close AgriSakhi" }));
     expect(screen.queryByTestId("agrisakhi-panel")).not.toBeInTheDocument();
+  });
+
+  it("displays an honest error bubble with Retry when the AI backend fails instead of fake answers", async () => {
+    mockedApi.post.mockRejectedValueOnce({
+      isAxiosError: true,
+      response: {
+        status: 503,
+        data: {
+          success: false,
+          code: "AI_NOT_CONFIGURED",
+          message: "AgriSakhi AI model is currently disconnected.",
+        },
+      },
+    });
+
+    const user = userEvent.setup();
+    renderApp(
+      <TooltipProvider>
+        <AgriSakhiWidget />
+      </TooltipProvider>
+    );
+
+    await user.click(screen.getByTestId("agrisakhi-fab"));
+    const input = await screen.findByLabelText("Message AgriSakhi");
+    await user.type(input, "Hello AgriSakhi");
+    await user.click(screen.getByRole("button", { name: "Send message" }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/AgriSakhi AI model is currently disconnected/i)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Retry/i })).toBeInTheDocument();
+    });
   });
 
   it("supports dragging the floating circle and open chat panel without misfiring clicks", async () => {
